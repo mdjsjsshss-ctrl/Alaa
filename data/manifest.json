@@ -1,8 +1,8 @@
 {
-  "generated_utc": "2026-12-03T17:44:12.182441+00:00",
+  "generated_utc": "2026-12-03T21:17:35.297704+00:00",
   "rule": "USDT-M PERPETUAL, onboardDate<=window start, status TRADING, alphabetical first N (no performance prefilter)",
-  "months": 12,
-  "metrics_days": 90,
+  "months": 11,
+  "metrics_days": 334,
   "symbols": [
     "0GUSDT",
     "1000000MOGUSDT",
@@ -17,5 +17,5 @@
     "1000SHIBUSDT",
     "1000XECUSDT"
   ],
-  "window_start_utc": "2026-01-05"
+  "window_start_utc": "2026-02-04"
 }

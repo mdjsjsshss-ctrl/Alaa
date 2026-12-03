@@ -292,6 +292,7 @@ def replay(sym, bars, oi, lsr, variant, mode="full"):
                 st["burst"] = True
 
         oiKnown = oiBuild = False
+        oiRetain = False
         if mode == "full" and oi_v.size and oi_t[0] <= t[i] <= oi_t[-1]:
             idx = np.searchsorted(oi_t, t[i], side="right") - 1
             if idx >= 0:
@@ -302,6 +303,7 @@ def replay(sym, bars, oi, lsr, variant, mode="full"):
                     pct = 100 * (oi_v[idx] / oi_v[j] - 1)
                     oiKnown = True
                     oiBuild = pct > 2.0
+                    oiRetain = pct > -2.0  # R10.f: OI not materially declining over the observation window
 
         lsrLong = False
         posKnown = False
@@ -489,8 +491,13 @@ def replay(sym, bars, oi, lsr, variant, mode="full"):
                 if (impact_failed and recovered and l[i] >= n2base - 0.25 * ap and
                         c[i] >= n2base - RETAIN_TOL_ATR * ap):
                     if not any(e["family"] == "N2" and i - e["bar"] < N2_REARM for e in events[-N2_REARM:]):
-                        ev(i, "N2_SELL_PRESSURE_ABSORPTION", n2base, "N2",
-                           "DIRECT+PROXY" if (mode == "full" and sellDelta[k]) else "PROXY")
+                        if mode == "full" and oiKnown and not oiRetain:
+                            pass  # R10.f: OI declining into the absorption -> not a retention-supported N2
+                        else:
+                            ev(i, "N2_SELL_PRESSURE_ABSORPTION", n2base, "N2",
+                               ("DIRECT+PROXY" if (mode == "full" and sellDelta[k]) else "PROXY") +
+                               ("" if (mode != "full" and not oiKnown) else
+                                ("+OI_RETAIN" if oiKnown else "")))
 
     return events, dict(t=t, c=c, h=h, l=l, n=n)
 
