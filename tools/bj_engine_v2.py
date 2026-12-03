@@ -597,20 +597,19 @@ def main():
     cohort = set(manifest["symbols"])
     syms = json.load(open("/tmp/all_symbols.json")) if which == "full" else list(cohort)
     tasks = [(s, which) for s in syms]
-    all_rows = []
+    outp = os.path.join(ROOT, "data", f"engine_v2_events_{which}.jsonl")
     counts = {}
-    with Pool(min(8, os.cpu_count() or 4)) as pool:
+    total_rows = 0
+    with open(outp, "w") as f, Pool(min(6, os.cpu_count() or 4)) as pool:
         for i, (rows, cnt) in enumerate(pool.imap_unordered(process_symbol, tasks)):
-            all_rows.extend(rows)
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+            total_rows += len(rows)
             counts.update(cnt)
             if (i + 1) % 50 == 0:
                 print(f"replayed {i+1}/{len(syms)}", flush=True)
-    outp = os.path.join(ROOT, "data", f"engine_v2_events_{which}.jsonl")
-    with open(outp, "w") as f:
-        for r in all_rows:
-            f.write(json.dumps(r) + "\n")
     json.dump(counts, open(os.path.join(ROOT, "data", f"engine_v2_counts_{which}.json"), "w"), indent=1)
-    print(f"DONE symbols={len(syms)} rows={len(all_rows)} -> {outp}", flush=True)
+    print(f"DONE symbols={len(syms)} rows={total_rows} -> {outp}", flush=True)
 
 
 if __name__ == "__main__":
