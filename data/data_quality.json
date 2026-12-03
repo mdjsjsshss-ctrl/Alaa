@@ -1,0 +1,235 @@
+{
+ "klines": {
+  "0GUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000000MOGUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000BONKUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000CATUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000CHEEMSUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000FLOKIUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000LUNCUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000PEPEUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000RATSUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000SATSUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000SHIBUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  },
+  "1000XECUSDT": {
+   "files": 11,
+   "bars": 96192,
+   "dupes": 0,
+   "gaps": 0,
+   "gap_minutes_total": 0,
+   "bad_rows": 0,
+   "header_rows": 11,
+   "first": 1767225600000,
+   "last": 1796082900000,
+   "max_gap_min": 0
+  }
+ },
+ "metrics": {
+  "0GUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000000MOGUSDT": {
+   "files": 90,
+   "rows": 25917,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000BONKUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000CATUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000CHEEMSUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000FLOKIUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000LUNCUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000PEPEUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000RATSUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000SATSUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000SHIBUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  },
+  "1000XECUSDT": {
+   "files": 90,
+   "rows": 25920,
+   "dupes": 0,
+   "first": 1788480000000,
+   "last": 1796255700000
+  }
+ },
+ "funding_symbols": 12
+}

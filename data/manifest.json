@@ -1,0 +1,21 @@
+{
+  "generated_utc": "2026-12-03T17:44:12.182441+00:00",
+  "rule": "USDT-M PERPETUAL, onboardDate<=window start, status TRADING, alphabetical first N (no performance prefilter)",
+  "months": 12,
+  "metrics_days": 90,
+  "symbols": [
+    "0GUSDT",
+    "1000000MOGUSDT",
+    "1000BONKUSDT",
+    "1000CATUSDT",
+    "1000CHEEMSUSDT",
+    "1000FLOKIUSDT",
+    "1000LUNCUSDT",
+    "1000PEPEUSDT",
+    "1000RATSUSDT",
+    "1000SATSUSDT",
+    "1000SHIBUSDT",
+    "1000XECUSDT"
+  ],
+  "window_start_utc": "2026-01-05"
+}
