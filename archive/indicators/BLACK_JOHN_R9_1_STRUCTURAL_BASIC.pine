@@ -1,0 +1,1359 @@
+//@version=6
+// BJ R8.7: presentation and research-watch repair. Primary decision engine unchanged.
+// R8.7: precise prices; visible local WATCH on both profiles; time-normalized research windows. No predictive promotion.
+// Same working derivatives requests as R8.4; closed-bar decisions on 5m/15m.
+// All research thresholds are hypotheses; no symbol-specific rules. Basic target, not runtime certified.
+indicator("BLACK JOHN R9.1 — Structural Campaign BASIC", shorttitle = "BJ-R9.1", overlay = true, max_lines_count = 160, max_labels_count = 50, max_boxes_count = 20, max_bars_back = 500, calc_bars_count = 1500, dynamic_requests = true)
+// BJ R9.1: second evidence round. PRIMARY DECISION ENGINE IDENTICAL TO R8.7 — the
+// R9.0 reclaim-window change (45→120min) was REVERTED after full-effect audit showed it
+// was 81% same-bar relabeling plus a real regression (PRICE FAILURE confirmation delayed
+// 18→24 bars via the 2×reclaimBars sustained gate). With no proven benefit and one proven
+// cost, the pre-existing 45-minute default is restored (no-change-without-benefit rule).
+// R9.1 retains only PRESENTATION/DOCUMENTATION repairs, all evidence-backed:
+//   * HTF trend row uses a DYNAMIC timeframe label (htfTF is "15" on 5m charts, "240" on
+//     15m — R9.0's hardcoded "4h" was wrong on 5m) — audit A5.
+//   * Acceptance tooltips disclose that i_acceptMaxMin only DOWNGRADES state; a late
+//     ACCEPT can still fire (measured 25/126 = 20% of LIVE accept after the max window)
+//     — audit A6.
+//   * htfSlope remains disclosed context, never a gate (T6: UP 15.7% vs DOWN 7.9%
+//     conditional, but gating would drop carrying events).
+// Second-round REJECTED candidates (documented, not applied): G1 pulse-quality reclaim
+// valve (adds 6.5% LOSS transactions for +1 covered campaign — net negative alone),
+// G2 LIVE-FAST (coverage regression 25%→18.2%), FR gating and taker layer (no separation).
+// Structural finding disclosed: ~25% of >=20% campaigns run inside an open LOSS
+// transaction; ~30% have no measurable pre-pulse in TF. These are engine-architecture
+// limits, documented for future redesign, not patched by parameter changes.
+// Baseline R8.7 preserved unmodified: archive/indicators/BLACK_JOHN_R8_7_STRUCTURAL_BASIC.pine
+// sha256 fa71b21773509bb9ddad708abc8ba78b82a78198e669171c38c64feaab50f9c9.
+
+// 1. ENUMS
+enum BJState
+    OBSERVATION         = "OBSERVATION"
+    EXEC_ANOMALY_WATCH  = "EXEC_ANOMALY_WATCH"
+    PREMOVE_BUILDUP     = "PREMOVE_BUILDUP"
+    ARMED               = "ARMED"
+    ARMED_ROTATION      = "ARMED_ROTATION"
+    NEAR_IGNITION       = "NEAR_IGNITION"
+    LIVE_IGNITION       = "LIVE_IGNITION"
+    ACCEPTANCE_WATCH    = "ACCEPTANCE_WATCH"
+    FOLLOW_THROUGH      = "FOLLOW_THROUGH"
+    ACTIVE_CONTINUATION = "ACTIVE_CONTINUATION"
+    LATE_OVEREXTENDED   = "LATE_OVEREXTENDED"
+    RESET               = "RESET"
+    DEGRADED            = "DEGRADED"
+    FAILURE             = "FAILURE"
+
+enum BJTier
+    CORE_PARTIAL     = "CANONICAL_CORE_PARTIAL"
+    STRUCTURAL_PROXY = "STRUCTURAL_PROXY"
+    INSUFFICIENT     = "INSUFFICIENT_DATA"
+
+enum BJOiPath
+    UNOBSERVED        = "UNOBSERVED"
+    QUIET_BUILD       = "QUIET_BUILD"
+    PROGRESSIVE       = "PROGRESSIVE_ACCEL"
+    DELEVER_RETENTION = "DELEVERAGING_RETENTION"
+    RETENTION_FLAT    = "RETENTION_FLAT"
+    CATCH_UP          = "DELAYED_CATCH_UP"
+    NON_COLLAPSE      = "NON_COLLAPSE"
+    POST_CLIMAX_RISK  = "POST_CLIMAX_EXPANSION"
+    MATERIAL_FAILURE  = "MATERIAL_FAILURE"
+
+enum BJFeedQ
+    DIRECT_VERIFIED   = "DIRECT_VERIFIED"
+    DIRECT_UNVERIFIED = "DIRECT_UNVERIFIED"
+    CARRIED_CONTEXT   = "CARRIED_CONTEXT"
+    STALE             = "STALE"
+    MISSING           = "MISSING"
+    DISABLED          = "DISABLED"
+    PROXY             = "PROXY"
+    INSUFFICIENT      = "INSUFFICIENT"
+
+enum BJUi
+    CLEAN    = "CLEAN"
+    ANALYST  = "ANALYST"
+    FORENSIC = "FORENSIC"
+
+// 2. INPUTS
+string G_MP   = "② Measurement Profile (per-TF, disclosed)"
+string G_FEED = "③ Derivatives feeds (auto, per R8.3 tickers)"
+string G_UI   = "④ Display"
+string G_LOCAL = "⑤ Local reconstruction (research, not canonical)"
+bool i_local = input.bool(true, "Independent local structure watch", group=G_LOCAL, tooltip="Does not override the primary episode. OHLCV quote proxy and no trade count: research only.")
+bool i_local5 = input.bool(true, "Also show local research on 5m", group=G_LOCAL, tooltip="5m research uses equivalent clock horizons; thresholds are unvalidated on 5m.")
+bool i_localMarks = input.bool(false, "Local proxy confirmation mark (not BUY)", group=G_LOCAL)
+bool i_localLines = input.bool(true, "Draw active local WATCH levels", group=G_LOCAL)
+bool i_delayWatch = input.bool(true, "Delayed execution acceptance WATCH", group=G_LOCAL)
+int i_breakWait = input.int(3, "Delayed WATCH duration (15m units)", minval=1, maxval=6, group=G_LOCAL, tooltip="3 units = 45 minutes (3 bars on 15m or 9 bars on 5m), including crossing bar. Research only.")
+int   i_baseLen       = input.int(24, "Baseline median window (prior CLOSED bars)", minval = 12, maxval = 200, group = G_MP, tooltip = "Median of the PREVIOUS N closed candles. 5m=2h, 15m=6h.")
+float i_pulseVolMult  = input.float(2.0, "Pulse: volume × baseline", minval = 1.1, step = 0.1, group = G_MP, tooltip = "volX≥2 AND rngX≥1.5. Volume + price displacement.")
+float i_pulseRngMult  = input.float(1.5, "Pulse: range × baseline", minval = 1.1, step = 0.1, group = G_MP)
+int   i_clusterWinA   = input.int(3, "Cluster window A (bars)", minval = 2, maxval = 10, group = G_MP, tooltip = "≥2 clear pulses within window A (inclusive t-N+1..t). 5m=15m horizon.")
+int   i_clusterWinB   = input.int(12, "Cluster window B (bars)", minval = 6, maxval = 24, group = G_MP, tooltip = "≥3 pulses within window B. 5m=1h horizon.")
+int   i_coolBars      = input.int(10, "Epoch cooling (bars, no pulse)", minval = 2, maxval = 40, group = G_MP, tooltip = "Cooling stops the active execution burst only; episode anchors survive.")
+int   i_pivotL        = input.int(5, "Pivot left bars", minval = 1, maxval = 50, group = G_MP)
+int   i_pivotR        = input.int(5, "Pivot right bars (confirmation lag)", minval = 1, maxval = 50, group = G_MP, tooltip = "A pivot is known only after this many closed bars.")
+float i_breakMarginAtr = input.float(0.10, "Closed-break margin ×ATR", minval = 0.0, step = 0.05, group = G_MP)
+float i_retainTolAtr  = input.float(1.0, "Retention tolerance below anchor ×ATR", minval = 0.1, step = 0.1, group = G_MP)
+int   i_reclaimMin    = input.int(45, "Reclaim window (MINUTES, time-based)", minval = 15, maxval = 240, group = G_MP, tooltip = "R9.1: restored to the R8.7 default 45 after full-effect audit of the 120min trial: 81% of its 'faster reclaims' were same-bar relabels; the only real effect was delaying PRICE FAILURE confirmation (sustained gate = 2×reclaimBars: 16 bars instead of 6). RECLAIM FAILED here is a PHASE label — measured 88.3% of LOSS transactions outlive this window and most later resolve as LATE RECLAIM; it is not a terminal verdict.")
+int   i_acceptMaxMin  = input.int(120, "Acceptance window max (MINUTES)", minval = 30, maxval = 480, group = G_MP, tooltip = "DOWNGRADE-ONLY window: exceeding it sets DEGRADED but does NOT archive the episode, so a LATE ACCEPT remains possible if price re-holds the trigger for acceptN bars (measured 25/126 = 20% of LIVE accepted after this window). The effective acceptance count is acceptN = min(max, i_acceptMinMin): 2 closed 15m bars at defaults.")
+int   i_acceptMinMin  = input.int(30, "Acceptance window min (MINUTES) — this value sets the actual accept count", minval = 10, maxval = 240, group = G_MP, tooltip = "R9 doc fix: this input, not the max, sets acceptN (the number of holding bars required for ACCEPT). Kept at 30min; raising it to 60/90/120 showed no significant improvement (n=111→96, p 7.2%→8.3%, inside CI).")
+float i_noChaseAtr    = input.float(3.0, "NO_CHASE distance from accepted base ×ATR", minval = 0.5, step = 0.5, group = G_MP)
+int   i_ceilMinTests  = input.int(2, "Ceiling pressure: min independent tests", minval = 2, maxval = 6, group = G_MP)
+float i_minRetraceAtr = input.float(0.5, "Independent ceiling tests: min pullback ×ATR", minval = 0.1, step = 0.1, group = G_MP)
+float i_minBoxAtr     = input.float(1.0, "ARMED gate: min candidate box height ×ATR14", minval = 0.2, step = 0.1, group = G_MP)
+float i_minBoxSessAtr = input.float(3.0, "ARMED gate: min box height × session ATR (96 bars)", minval = 1.0, step = 0.5, group = G_MP, tooltip = "Research constant: noise box vs session ATR. 96 bars=8h on 5m; 24h on 15m.")
+float i_oiNoisePct    = input.float(2.0, "OI noise floor (% of OI level)", minval = 0.1, step = 0.1, group = G_MP)
+float i_oiAdverseMult = input.float(3.0, "Material OI failure × observed-delta noise", minval = 1.0, step = 0.25, group = G_MP)
+float i_execDecayX    = input.float(0.6, "Execution contraction: median volX below", minval = 0.2, step = 0.05, group = G_MP)
+
+bool i_useOI      = input.bool(true, "Open Interest (_OI, auto chart symbol)", group = G_FEED)
+bool i_useFR      = input.bool(true, "Funding Rate (_FR)", group = G_FEED)
+bool i_useLSR     = input.bool(true, "Global accounts L/S ratio (_LSR)", group = G_FEED, tooltip = "Accounts ratio — NOT positions ratio, NOT top-trader ratio, NOT exposure.")
+bool i_useLiq     = input.bool(true, "Liquidations (_LQBUY + _LQSELL)", group = G_FEED, tooltip = "Side convention unverified: LQ_BUY_RAW / LQ_SELL_RAW.")
+bool i_usePremium = input.bool(true, "Premium index (_PREMIUM)", group = G_FEED)
+bool i_useVenues  = input.bool(false, "Cross-venue OI % (BYBIT/OKX, ≤2 extra)", group = G_FEED)
+string i_venue2   = input.string("BYBIT", "Venue 2", options = ["BYBIT", "OKX", "GATE", "NONE"], group = G_FEED)
+string i_venue3   = input.string("NONE", "Venue 3", options = ["BYBIT", "OKX", "GATE", "NONE"], group = G_FEED)
+string i_oiUnit   = input.string("UNVERIFIED", "OI unit — user-declared override", options = ["UNVERIFIED", "CONTRACTS", "COIN", "USD_NOTIONAL"], group = G_FEED)
+int i_oiFreshBars = input.int(1, "OI freshness tolerance (bars)", minval = 0, maxval = 6, group = G_FEED)
+bool i_useSpot    = input.bool(true, "Same-asset Binance spot availability", group = G_FEED)
+bool i_useCvdSim  = input.bool(false, "CVD·SIM price-location proxy (1m LTF)", group = G_FEED, tooltip = "Intrabar 1m volume weighted by close location; NOT Binance taker delta.")
+bool i_useHtf     = input.bool(true, "Confirmed HTF context (non-repainting)", group = G_FEED)
+
+BJUi i_mode       = input.enum(BJUi.CLEAN, "UI mode", group = G_UI)
+bool i_showZones  = input.bool(true, "Structure zones (candidate dashed / frozen solid)", group = G_UI)
+bool i_showPulses = input.bool(false, "Execution pulse dots (ANALYST+)", group = G_UI)
+bool i_showAbsorb = input.bool(false, "ABSORB_CANDIDATE markers (ANALYST+)", group = G_UI)
+bool i_showPanel  = input.bool(true, "Status panel (compact/mobile)", group = G_UI)
+bool i_showEvents = input.bool(true, "Event labels", group = G_UI)
+int i_histEvents  = input.int(15, "Max historical markers kept", minval = 5, maxval = 40, group = G_UI)
+bool i_minorMarks = input.bool(false, "Minor loss / reclaim labels in CLEAN mode", group=G_UI, tooltip="Loss and reclaim decisions are still recorded and alerted. This only changes chart labels.")
+bool i_alertJson  = input.bool(true, "Unified JSON alert (per closed bar event)", group = G_UI)
+
+// 3. RUNTIME ENVIRONMENT GATE
+if not chart.is_standard and barstate.isfirst
+    runtime.error("BJ-R8.7: non-standard chart is inadmissible price evidence. Use a standard candlestick chart.")
+string chartSymbol = ticker.standard(syminfo.tickerid)
+bool binancePerp = syminfo.prefix == "BINANCE" and str.endswith(syminfo.ticker, "USDT.P")
+bool marketOK = binancePerp and chart.is_standard
+int tfSec = timeframe.in_seconds()
+int barMs = tfSec * 1000
+bool is5m = tfSec == 300
+bool is15m = tfSec == 900
+string profileName = is15m ? "PARTIAL_15M" : is5m ? "RESEARCH_5M" : "UNSUPPORTED_DECISION_TF"
+bool profileOK = is5m or is15m
+bool feedWork = marketOK and profileOK
+string opMode = is15m ? "NATIVE_15M · PARTIAL" : is5m ? "NATIVE_5M · RESEARCH" : tfSec < 900 ? "BELOW_15M — VISUAL_CONTEXT_ONLY" : "ABOVE_15M — VISUAL_CONTEXT_ONLY"
+f_minToBars(simple int minutes) =>
+    int n = int(math.ceil(minutes * 60.0 / tfSec))
+    profileOK ? math.max(1, n) : 1
+int reclaimBars = f_minToBars(i_reclaimMin)
+int acceptMinBars = f_minToBars(i_acceptMinMin)
+int acceptMaxBars = f_minToBars(i_acceptMaxMin)
+int liq6hBars = profileOK ? f_minToBars(360) : 1
+int swingAge = f_minToBars(240)
+int acceptN = math.min(acceptMaxBars, acceptMinBars)
+int prepExpiry = f_minToBars(240)
+int n1h = f_minToBars(60)
+int n4h = f_minToBars(240)
+
+// 5. DERIVATIVES DATA LAYER
+// 5.1 Open Interest (observation ledger, no implicit forward fill)
+float oiRawV = na
+int oiRawT = na
+if i_useOI and feedWork
+    [oiV, oiT] = request.security(chartSymbol + "_OI", timeframe.period, [close, time], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+    oiRawV := oiV
+    oiRawT := oiT
+var float oiLastFresh = na
+var int oiLastFreshT = na
+var int oiLastFreshBar = na
+var float oiPrevFresh = na
+var int oiPrevFreshT = na
+var float oiDeltaAbs = na
+var float oiDeltaPct = na
+var int oiObsCount = 0
+bool oiObservedNow = not na(oiRawV) and oiRawV > 0 and not na(oiRawT) and oiRawT <= time
+bool oiNewSample = oiObservedNow and (na(oiLastFreshT) or oiRawT > oiLastFreshT)
+var array<int> oiStamps = array.new<int>()
+var array<float> oiVals = array.new<float>()
+var array<float> oiDeltaHist = array.new<float>()
+if oiNewSample and barstate.isconfirmed
+    if not na(oiLastFresh)
+        oiDeltaAbs := oiRawV - oiLastFresh
+        oiDeltaPct := 100.0 * (oiRawV / oiLastFresh - 1.0)
+        array.push(oiDeltaHist, math.abs(oiDeltaPct))
+        if array.size(oiDeltaHist) > 96
+            array.shift(oiDeltaHist)
+    oiPrevFresh := oiLastFresh
+    oiPrevFreshT := oiLastFreshT
+    oiLastFresh := oiRawV
+    oiLastFreshT := oiRawT
+    oiLastFreshBar := bar_index
+    oiObsCount += 1
+    array.push(oiStamps, oiRawT)
+    array.push(oiVals, oiRawV)
+    if array.size(oiStamps) > 96
+        array.shift(oiStamps)
+        array.shift(oiVals)
+int oiAgeBars = na(oiLastFreshBar) ? na : bar_index - oiLastFreshBar
+bool oiFresh = not na(oiLastFresh) and oiLastFresh > 0 and not na(oiLastFreshT) and time-oiLastFreshT <= i_oiFreshBars*barMs and time>=oiLastFreshT
+bool oiCarried = not oiFresh and not na(oiLastFresh) and oiLastFresh > 0 and not na(oiAgeBars) and oiAgeBars <= 24
+float oiEff = oiFresh ? oiLastFresh : oiCarried ? oiLastFresh : na
+// Percent units; prior observations only. Current step cannot set its own baseline.
+var float oiNoiseMed = na
+if oiNewSample and barstate.isconfirmed and array.size(oiDeltaHist) >= 9
+    oiNoiseMed := array.median(oiDeltaHist)
+float oiNoiseFloor = math.max(nz(oiNoiseMed[1], 0.0), i_oiNoisePct)
+
+f_oiPctAt(int minutes, float tolerancePct) =>
+    float res = na
+    if oiFresh and array.size(oiStamps) >= 2
+        int decisionT = oiLastFreshT
+        int horizonMs = minutes * 60 * 1000
+        int targetT = decisionT - horizonMs
+        int bestIdx = -1
+        int loIdx = 0
+        int hiIdx = array.size(oiStamps) - 1
+        while loIdx <= hiIdx
+            int midIdx = int(math.floor((loIdx + hiIdx) / 2.0))
+            if array.get(oiStamps, midIdx) <= targetT
+                bestIdx := midIdx
+                loIdx := midIdx + 1
+            else
+                hiIdx := midIdx - 1
+        if bestIdx >= 0
+            int elapsed = decisionT - array.get(oiStamps, bestIdx)
+            // FIX CE101173: explicit float-to-int conversion (milliseconds).
+            int tolMs = int(math.ceil(horizonMs * tolerancePct / 100.0))
+            if elapsed <= horizonMs + tolMs and not na(oiLastFresh) and oiLastFresh > 0
+                float base = array.get(oiVals, bestIdx)
+                res := base > 0 ? 100.0 * (oiLastFresh / base - 1.0) : na
+    res
+float oiPct15m = f_oiPctAt(15, 50)
+float oiPct1h = f_oiPctAt(60, 25)
+float oiPct4h = f_oiPctAt(240, 15)
+BJFeedQ oiQ = not i_useOI or not feedWork ? BJFeedQ.DISABLED : na(oiLastFresh) ? BJFeedQ.MISSING : oiFresh ? (i_oiUnit == "UNVERIFIED" ? BJFeedQ.DIRECT_UNVERIFIED : BJFeedQ.DIRECT_VERIFIED) : oiCarried ? BJFeedQ.CARRIED_CONTEXT : BJFeedQ.STALE
+string oiQTxt = str.tostring(oiQ) + (na(oiAgeBars) ? "" : " ·age " + str.tostring(oiAgeBars) + "b")
+
+// 5.2 Funding / LSR / Premium
+float frRawV = na
+int frRawT = na
+if i_useFR and feedWork
+    [frV, frT] = request.security(chartSymbol + "_FR", timeframe.period, [close, time], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+    frRawV := frV
+    frRawT := frT
+float lsrRawV = na
+int lsrRawT = na
+if i_useLSR and feedWork
+    [lsrV, lsrT] = request.security(chartSymbol + "_LSR", timeframe.period, [close, time], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+    lsrRawV := lsrV
+    lsrRawT := lsrT
+float premRawV = na
+int premRawT = na
+if i_usePremium and feedWork
+    [prV, prT] = request.security(chartSymbol + "_PREMIUM", timeframe.period, [close, time], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+    premRawV := prV
+    premRawT := prT
+var float frLast = na
+var int frLastT = na
+var array<float> frFreshHist = array.new<float>()
+bool frObservedNow = not na(frRawV) and not na(frRawT) and frRawT <= time
+bool frNewSample = frObservedNow and (na(frLastT) or frRawT > frLastT)
+if frNewSample and barstate.isconfirmed
+    frLast := frRawV
+    frLastT := frRawT
+    array.push(frFreshHist, frRawV)
+    if array.size(frFreshHist) > 200
+        array.shift(frFreshHist)
+float frPct = not na(frLast) ? frLast * 100.0 : na
+var float frPctRank = na
+if frNewSample and barstate.isconfirmed and array.size(frFreshHist) >= 12 and not na(frLast)
+    int below = 0
+    for i = 0 to array.size(frFreshHist) - 1
+        if frLast > array.get(frFreshHist, i)
+            below += 1
+    frPctRank := 100.0 * below / array.size(frFreshHist)
+bool frUsable = not na(frLastT) and time_close - frLastT <= 12 * 3600000
+string frState = not frUsable ? "MISSING/STALE" : frPct >= 0.1 or (not na(frPctRank) and frPctRank >= 95.0 and frPct > 0) ? "HOT" : frPct <= 0 or (not na(frPctRank) and frPctRank <= 5.0 and frPct <= 0.01) ? "COLD" : "NEUTRAL"
+BJFeedQ frQ = not i_useFR or not feedWork ? BJFeedQ.DISABLED : na(frLast) ? BJFeedQ.MISSING : frObservedNow ? BJFeedQ.DIRECT_UNVERIFIED : BJFeedQ.CARRIED_CONTEXT
+var float lsrLast = na
+var int lsrLastT = na
+var float lsrPrevFresh = na
+var array<float> lsrFreshHist = array.new<float>()
+bool lsrObservedNow = not na(lsrRawV) and lsrRawV > 0 and not na(lsrRawT) and lsrRawT <= time
+bool lsrNewSample = lsrObservedNow and (na(lsrLastT) or lsrRawT > lsrLastT)
+var float lsrSlope = na
+if lsrNewSample and barstate.isconfirmed
+    lsrPrevFresh := lsrLast
+    lsrLast := lsrRawV
+    lsrLastT := lsrRawT
+    array.push(lsrFreshHist, lsrRawV)
+    if array.size(lsrFreshHist) > 200
+        array.shift(lsrFreshHist)
+    if not na(lsrPrevFresh) and lsrPrevFresh > 0 and lsrRawV > 0
+        lsrSlope := math.log(lsrRawV / lsrPrevFresh)
+var float lsrPctRank = na
+if lsrNewSample and barstate.isconfirmed and array.size(lsrFreshHist) >= 12 and not na(lsrLast)
+    int below = 0
+    for i = 0 to array.size(lsrFreshHist) - 1
+        if lsrLast > array.get(lsrFreshHist, i)
+            below += 1
+    lsrPctRank := 100.0 * below / array.size(lsrFreshHist)
+float lsrLongShare = not na(lsrLast) and lsrLast > 0 ? lsrLast / (1.0 + lsrLast) : na
+string lsrState = na(lsrLast) ? "MISSING" : na(lsrPctRank) ? "—" : lsrPctRank >= 80.0 ? "LONG_HEAVY_ACCT" : lsrPctRank <= 20.0 ? "SHORT_HEAVY_ACCT" : "BALANCED_ACCT"
+BJFeedQ lsrQ = not i_useLSR or not feedWork ? BJFeedQ.DISABLED : na(lsrLast) ? BJFeedQ.MISSING : lsrObservedNow ? BJFeedQ.DIRECT_UNVERIFIED : BJFeedQ.CARRIED_CONTEXT
+bool lsrUsable = not na(lsrLastT) and time_close - lsrLastT <= 60 * 60000
+float premPct = premRawV
+bool premObservedNow = not na(premRawV) and not na(premRawT)
+BJFeedQ premQ = not i_usePremium or not feedWork ? BJFeedQ.DISABLED : na(premRawV) ? BJFeedQ.MISSING : premObservedNow ? BJFeedQ.DIRECT_UNVERIFIED : BJFeedQ.CARRIED_CONTEXT
+
+// 5.3 Liquidations: missing side is never zero-filled for per-bar decisions.
+float lqBuyV = na
+float lqSellV = na
+if i_useLiq and feedWork
+    lqBuyV := request.security(chartSymbol + "_LQBUY", timeframe.period, volume, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+    lqSellV := request.security(chartSymbol + "_LQSELL", timeframe.period, volume, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+bool lqBuyObs = not na(lqBuyV)
+bool lqSellObs = not na(lqSellV)
+bool lqAnyObs = lqBuyObs or lqSellObs
+bool lqBothObs = lqBuyObs and lqSellObs
+float lqTotal = lqBothObs ? lqBuyV + lqSellV : na
+// Raw liquidation units and direction remain unverified.
+float lqBuy6hRaw = math.sum(nz(lqBuyV), liq6hBars)
+float lqSell6hRaw = math.sum(nz(lqSellV), liq6hBars)
+int lqBuyCov = int(math.sum(lqBuyObs ? 1 : 0, liq6hBars))
+int lqSellCov = int(math.sum(lqSellObs ? 1 : 0, liq6hBars))
+float lqBuy6h = lqBuyCov > 0 ? lqBuy6hRaw : na
+float lqSell6h = lqSellCov > 0 ? lqSell6hRaw : na
+var array<float> liqHist = array.new<float>()
+var float liqMedCache = na
+float liqMedNZ = liqMedCache // prior observations only, same as original
+if barstate.isconfirmed and lqBothObs
+    array.push(liqHist, lqTotal)
+    if array.size(liqHist) > 96
+        array.shift(liqHist)
+    array<float> nonZeroLiq = array.new<float>()
+    for i = 0 to array.size(liqHist) - 1
+        float v = array.get(liqHist, i)
+        if v > 0
+            array.push(nonZeroLiq, v)
+    liqMedCache := na
+    if array.size(nonZeroLiq) >= 12
+        array.sort(nonZeroLiq)
+        liqMedCache := array.get(nonZeroLiq, int(math.floor(array.size(nonZeroLiq) / 2.0)))
+float liqSpikeMult = 4.0
+bool liqCascadeNow = lqBothObs and not na(lqTotal) and not na(liqMedNZ) and liqMedNZ > 0 and lqTotal >= liqSpikeMult * liqMedNZ
+int liqDomSide = lqBothObs and lqTotal > 0 ? (lqBuyV >= lqSellV ? 1 : -1) : 0
+BJFeedQ lqQ = not i_useLiq or not feedWork ? BJFeedQ.DISABLED : not lqAnyObs ? BJFeedQ.MISSING : lqBothObs ? BJFeedQ.DIRECT_UNVERIFIED : BJFeedQ.INSUFFICIENT
+
+// 5.4 Cross-venue OI % (raw OI units are not summed)
+int aggN = 0
+float aggPct1h = na
+float v2Pct = na
+float v3Pct = na
+bool v2Valid = false
+bool v3Valid = false
+if i_useVenues and feedWork
+    float basePct = na
+    if oiQ == BJFeedQ.DIRECT_VERIFIED or oiQ == BJFeedQ.DIRECT_UNVERIFIED
+        basePct := oiPct1h
+    if not na(basePct)
+        aggN += 1
+        aggPct1h := basePct
+    if i_venue2 != "NONE" and i_venue2 != syminfo.prefix
+        [v2a, v2b] = request.security(i_venue2 + ":" + syminfo.ticker + "_OI", timeframe.period, [close, close[f_minToBars(60)]], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+        if not na(v2a) and v2a > 0 and not na(v2b) and v2b > 0
+            v2Pct := 100.0 * (v2a / v2b - 1.0)
+            v2Valid := true
+            aggN += 1
+    if i_venue3 != "NONE" and i_venue3 != syminfo.prefix and i_venue3 != i_venue2
+        [v3a, v3b] = request.security(i_venue3 + ":" + syminfo.ticker + "_OI", timeframe.period, [close, close[f_minToBars(60)]], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800)
+        if not na(v3a) and v3a > 0 and not na(v3b) and v3b > 0
+            v3Pct := 100.0 * (v3a / v3b - 1.0)
+            v3Valid := true
+            aggN += 1
+    if aggN > 0
+        float s = nz(aggPct1h, 0.0) + nz(v2Pct, 0.0) + nz(v3Pct, 0.0)
+        aggPct1h := s / aggN
+
+// 5.5 Spot availability (context only)
+string spotTicker = syminfo.basecurrency != "" and syminfo.currency != "" ? ("BINANCE:" + syminfo.basecurrency + syminfo.currency) : ""
+float spotClose = i_useSpot and feedWork and spotTicker != "" ? request.security(spotTicker, timeframe.period, close[1], lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1800) : na
+bool spotAvail = not na(spotClose)
+
+// 5.6 CVD-SIM (price-location proxy, not actual taker delta)
+var float cvdSim = 0.0
+float cvdDeltaBar = na
+if i_useCvdSim and feedWork and tfSec > 60
+    [vA, hA, lA, cA] = request.security_lower_tf(chartSymbol, "1", [volume, high, low, close], ignore_invalid_symbol = true, calc_bars_count = 24000)
+    if array.size(vA) > 0
+        cvdDeltaBar := 0.0
+        for i = 0 to array.size(vA) - 1
+            float hh = array.get(hA, i)
+            float ll = array.get(lA, i)
+            float cc = array.get(cA, i)
+            float vv = array.get(vA, i)
+            if hh > ll and not na(vv)
+                cvdDeltaBar += vv * (2.0 * cc - hh - ll) / (hh - ll)
+if barstate.isconfirmed and not na(cvdDeltaBar)
+    cvdSim += cvdDeltaBar
+float cvdEma = ta.ema(cvdDeltaBar, 8)
+int cvdSlope = not i_useCvdSim ? 0 : na(cvdDeltaBar) or na(cvdEma) ? 0 : cvdEma > 0 ? 1 : cvdEma < 0 ? -1 : 0
+
+// 5.7 Confirmed HTF context
+f_htfCtx() =>
+    float em = ta.ema(close, 50)
+    float a = ta.atr(14)
+    int slope = na(em[8]) or na(a) or a <= 0 ? 0 : em > em[8] + 0.1 * a ? 1 : em < em[8] - 0.1 * a ? -1 : 0
+    [slope[1], a[1]]
+string htfTF = tfSec <= 300 ? "15" : "240"
+bool htfValid = i_useHtf and feedWork and tfSec < timeframe.in_seconds(htfTF)
+int htfSlope = na
+if htfValid
+    [sl, ha] = request.security(chartSymbol, htfTF, f_htfCtx(), lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true, calc_bars_count = 1800)
+    htfSlope := sl
+
+// 5.8 Feed census
+int feedsOn = (i_useOI ? 1 : 0) + (i_useFR ? 1 : 0) + (i_useLSR ? 1 : 0) + (i_useLiq ? 2 : 0) + (i_usePremium ? 1 : 0)
+int feedsObs = (oiQ == BJFeedQ.DIRECT_VERIFIED or oiQ == BJFeedQ.DIRECT_UNVERIFIED ? 1 : 0) + (frUsable ? 1 : 0) + (lsrUsable ? 1 : 0) + (lqBuyObs ? 1 : 0) + (lqSellObs ? 1 : 0) + (not na(premRawV) ? 1 : 0)
+string missingFam = ""
+if oiQ == BJFeedQ.MISSING or oiQ == BJFeedQ.DISABLED or oiQ == BJFeedQ.STALE
+    missingFam += "OI,"
+if not frUsable
+    missingFam += "FR,"
+if not lsrUsable
+    missingFam += "GLOBAL_LS_ACCOUNTS,"
+if not lqBuyObs
+    missingFam += "LIQ_BUY,"
+if not lqSellObs
+    missingFam += "LIQ_SELL,"
+missingFam += "TRADES,TAKER_BUY_SELL,TOP_ACCOUNTS_LS,TOP_POSITIONS_LS"
+if na(premPct)
+    missingFam += ",PREMIUM"
+if not spotAvail
+    missingFam += ",SPOT_SAME_ASSET"
+
+// 6. Causal market evidence. No legacy ERS authority.
+float atr14 = ta.atr(14)
+float atrPrior = atr14[1]
+float rng = high - low
+float baseVol = ta.median(volume[1], i_baseLen)
+float baseRng = ta.median(rng[1], i_baseLen)
+float sessionAtr = ta.atr(f_minToBars(480))
+bool valid = feedWork and not na(baseVol) and baseVol > 0 and not na(baseRng) and baseRng > 0 and not na(atrPrior) and atrPrior > 0
+float volX = valid ? volume / baseVol : na
+float rngX = valid ? rng / baseRng : na
+float loc = rng > 0 ? (close - low) / rng : 0.5
+bool pulse = valid and volX >= i_pulseVolMult and rngX >= i_pulseRngMult
+bool upPulse = pulse and close > open and loc >= 0.60 and close > close[1]
+bool downPulse = pulse and close < open and loc <= 0.40 and close < close[1]
+bool absorb = valid and not pulse and volX >= 1.5 and math.abs(close-open) <= 0.4*atrPrior and loc >= 0.5
+bool absorbConfirmed = absorb[1] and close > high[1] and low >= low[1] - 0.25*atrPrior
+float volMed = ta.median(volX, 12)
+float buyEffort = math.sum(valid and close > close[1] ? volX : 0.0, n1h)
+float sellEffort = math.sum(valid and close < close[1] ? volX : 0.0, n1h)
+float upMove = math.sum(math.max(close-close[1],0),n1h)
+float dnMove = math.sum(math.max(close[1]-close,0),n1h)
+float impactUp = buyEffort > 0 and atrPrior > 0 ? upMove / atrPrior / buyEffort : na
+float impactDown = sellEffort > 0 and atrPrior > 0 ? dnMove / atrPrior / sellEffort : na
+float directionalDelta = math.sum(volume * (rng > 0 ? (2*close-high-low)/rng : 0.0), n1h)
+float vol1h = math.sum(volume,n1h)
+float deltaProxy = vol1h > 0 ? directionalDelta/vol1h : na
+float quoteProxy = volume*close
+float quote1h = math.sum(quoteProxy,n1h)
+float quote4h = math.sum(quoteProxy,n4h)
+float pHi = ta.pivothigh(i_pivotL,i_pivotR)
+float pLo = ta.pivotlow(i_pivotL,i_pivotR)
+float priorHigh = ta.highest(high[1],i_clusterWinB)
+float priorLow = ta.lowest(low[1],i_clusterWinB)
+float recentHigh = ta.highest(high[1],n1h)
+float recentLow = ta.lowest(low[1],n1h)
+float recentRange = recentHigh-recentLow
+float quietDen = ta.sma(volume[1],96)
+float quietRatio = quietDen > 0 ? ta.sma(volume[1],24)/quietDen : na
+bool dormant = valid and not na(quietRatio) and quietRatio < 0.8 and recentRange < 0.9*n1h*baseRng
+
+// Campaign ledger: single active episode, independent burst, immutable first trigger.
+var BJState state = BJState.OBSERVATION
+var int episode = 0
+var int episodeStart = na
+var int attempt = 0
+var int epoch = 0
+var int epochStart = na
+var int lastPulse = na
+var bool burst = false
+var float epochPre = na
+var float epochLow = na
+var float original = na
+var float floor = na
+var float cap = na
+var float accepted = na
+var float pendingBase = na
+var int pendingBaseBar = na
+var float contCap = na
+var int contKnown = na
+var int contConsumed = na
+var int firstTrigger = na
+var int firstTriggerTime = na
+var float firstPrice = na
+var int secondary = 0
+var int lastSecondary = na
+var float legBase = na
+var float legHigh = na
+var int legHighBar = na
+var float legLowAfter = na
+var float episodeQuote = 0.0
+var float lastHigh = na
+var int lastHighBar = na
+var float lastLow = na
+var int lastLowBar = na
+var float prevLow = na
+var int prevLowBar = na
+var float candCap = na
+var float candFloor = na
+var int candBar = na
+var int lastBuild = na
+var int firstPulseBar = na
+var float firstPulsePre = na
+var float firstPulseLow = na
+var int pressureTests = 0
+var bool inZone = false
+var float touchLow = na
+var float touchAtr = na
+var float prevDepth = na
+var float lastDepth = na
+var float pressureRef = na
+var float lossAnchor = na
+var float lossAtr = na
+var int lossBar = na
+var float lossOi = na
+var float washLow = na
+var bool failedReclaim = false
+var bool washout = false
+var bool acceptedOnce = false
+var int acceptCount = 0
+var int reclaimCount = 0
+var int lastRecovery = na
+var float recoveryCap = na
+var float recoveryFloor = na
+var int recoveryBar = na
+var bool archivePending = false
+var string archivedReason = ""
+var int archiveEpisode = na
+var int archiveTriggerTime = na
+var float archiveFloor = na
+var float archiveCap = na
+var int lastProcessed = na
+var int lastEventBar = na
+var string lastEvent = ""
+var int lastBuildMark = na
+var int lastNearMark = na
+var int lastFollowMark = na
+var bool dormancyLatch = false
+var string oiPath = "UNOBSERVED"
+var string risk = "—"
+var string why = "WARMUP"
+var string integrity = "UNKNOWN"
+var string strength = "—"
+var string readiness = "—"
+var string continuation = "—"
+var bool noChase = false
+var bool derivConflict = false
+var bool oiMaterial = false
+var bool oiFailureObserved = false
+var bool oiSupport = false
+var bool fundingRisk = false
+var bool squeezeContext = false
+var int lastDecisionTime = na
+
+// Bounded O(1) window counts, clipped at episode/attempt boundaries using
+// cumulative counters and dynamic offsets. No historical pulse rescan.
+float cumPulse = ta.cum(pulse ? 1.0 : 0.0)
+float cumUp = ta.cum(upPulse ? 1.0 : 0.0)
+float cumDown = ta.cum(downPulse ? 1.0 : 0.0)
+float cumAbs = ta.cum(absorbConfirmed ? 1.0 : 0.0)
+f_count(float c, int n, int origin) =>
+    int k = na(origin) ? n : math.min(n, math.max(1, bar_index-origin+1))
+    c - nz(c[k],0.0)
+bool process = valid and barstate.isconfirmed and (na(lastProcessed) or bar_index != lastProcessed)
+string event = ""
+int eventEp = episode
+float eventLevel = na
+bool eventBull = false
+bool eventMajor = false
+bool fullFailNow = false
+bool structuralFailNow = false
+bool nearNow = false
+bool renewed = false
+bool retained = false
+bool execDecay = false
+float retentionRatio = na
+float depthRatio = na
+float pA = 0.0
+float pB = 0.0
+float ups = 0.0
+float dns = 0.0
+float absN = 0.0
+
+if process
+    lastProcessed := bar_index
+    lastDecisionTime := time_close
+    // Previous failure is closed. Only the NEXT candle starts a new episode.
+    if archivePending
+        archivePending := false
+        episodeStart := na
+        state := BJState.OBSERVATION
+        original := na
+        floor := na
+        cap := na
+        accepted := na
+        pendingBase := na
+        pendingBaseBar := na
+        contCap := na
+        contKnown := na
+        contConsumed := na
+        firstTrigger := na
+        firstTriggerTime := na
+        firstPrice := na
+        secondary := 0
+        lastSecondary := na
+        attempt := 0
+        epoch := 0
+        epochStart := na
+        epochPre := na
+        epochLow := na
+        lastPulse := na
+        burst := false
+        firstPulseBar := na
+        firstPulsePre := na
+        firstPulseLow := na
+        legBase := na
+        legHigh := na
+        legHighBar := na
+        legLowAfter := na
+        candCap := na
+        candFloor := na
+        candBar := na
+        lastBuild := na
+        lastHigh := na
+        lastHighBar := na
+        lastLow := na
+        lastLowBar := na
+        prevLow := na
+        prevLowBar := na
+        pressureRef := na
+        pressureTests := 0
+        inZone := false
+        prevDepth := na
+        lastDepth := na
+        touchLow := na
+        touchAtr := na
+        lossAnchor := na
+        lossAtr := na
+        lossBar := na
+        lossOi := na
+        washLow := na
+        washout := false
+        failedReclaim := false
+        acceptedOnce := false
+        acceptCount := 0
+        reclaimCount := 0
+        lastRecovery := na
+        recoveryCap := na
+        recoveryFloor := na
+        recoveryBar := na
+        episodeQuote := 0.0
+        lastBuildMark := na
+        lastNearMark := na
+        lastFollowMark := na
+        dormancyLatch := false
+    // Recent confirmed swings only; never choose an all-history maximum.
+    if not na(pHi) and (na(episodeStart) or bar_index-i_pivotR >= episodeStart)
+        lastHigh := pHi
+        lastHighBar := bar_index-i_pivotR
+    if not na(pLo) and (na(episodeStart) or bar_index-i_pivotR >= episodeStart)
+        prevLow := lastLow
+        prevLowBar := lastLowBar
+        lastLow := pLo
+        lastLowBar := bar_index-i_pivotR
+    bool higherLow = not na(prevLow) and not na(lastLow) and lastLowBar > prevLowBar and lastLow > prevLow + 0.1*atrPrior and bar_index-lastLowBar <= swingAge
+    bool live = not na(firstTrigger)
+    // Build a time-local candidate before promotion. A rolling range is a
+    // research candidate, never a confirmed protected base by itself.
+    if na(floor) and na(lossBar) and not live
+        float cf = not na(lastLow) and bar_index-lastLowBar <= swingAge ? lastLow : priorLow
+        float cc = not na(lastHigh) and bar_index-lastHighBar <= swingAge and lastHigh > cf and lastHigh >= close[1] ? lastHigh : priorHigh
+        bool rotateCandidate = not na(candCap) and close[1] > candCap and not na(pHi) and pHi > candCap and cc > candCap
+        if na(candCap) or (state == BJState.OBSERVATION and not burst) or rotateCandidate or (not na(candBar) and bar_index-candBar > prepExpiry)
+            candCap := cc
+            candFloor := cf
+            candBar := bar_index
+    // Episode starts on directional activity, not on quiet noise. A dormant
+    // range is drawn without pretending a campaign exists.
+    bool washStart = downPulse and close < priorLow-i_retainTolAtr*atrPrior and recentHigh-low >= 3*atrPrior
+    if na(episodeStart) and (upPulse or absorbConfirmed or washStart)
+        episode += 1
+        episodeStart := bar_index
+        eventEp := episode
+        original := washStart ? priorLow : candFloor
+        lastBuild := bar_index
+    if not na(episodeStart)
+        episodeQuote += quoteProxy
+    pA := f_count(cumPulse,i_clusterWinA,episodeStart)
+    pB := f_count(cumPulse,i_clusterWinB,episodeStart)
+    ups := f_count(cumUp,n1h,episodeStart)
+    dns := f_count(cumDown,n1h,episodeStart)
+    absN := f_count(cumAbs,n1h,episodeStart)
+    // Start a fresh cluster only from an actual current pulse. On expiry,
+    // discard its anchors; a cooled epoch cannot re-create itself.
+    if burst and not na(lastPulse) and bar_index-lastPulse >= i_coolBars
+        burst := false
+        firstPulseBar := na
+        firstPulsePre := na
+        firstPulseLow := na
+    if not burst and not na(firstPulseBar) and bar_index-firstPulseBar >= i_clusterWinB
+        firstPulseBar := na
+        firstPulsePre := na
+        firstPulseLow := na
+    if not na(episodeStart) and pulse
+        lastPulse := bar_index
+        if not burst and na(firstPulseBar)
+            firstPulseBar := bar_index
+            firstPulsePre := close[1]
+            firstPulseLow := low
+    if not burst and not na(firstPulseBar)
+        firstPulseLow := math.min(firstPulseLow,low)
+        float recentA = f_count(cumPulse,i_clusterWinA,firstPulseBar)
+        float recentB = f_count(cumPulse,i_clusterWinB,firstPulseBar)
+        if pulse and (recentA >= 2 or recentB >= 3)
+            epoch += 1
+            epochStart := bar_index
+            epochPre := firstPulsePre
+            epochLow := firstPulseLow
+            burst := true
+    float dualPre = not na(epochPre) ? epochPre : firstPulsePre
+    float dualLow = not na(epochLow) ? epochLow : firstPulseLow
+    float refBase = live ? nz(accepted,cap) : not na(episodeStart) ? nz(floor,original) : na
+    retained := not na(dualPre) and not na(dualLow) and close >= dualPre-i_retainTolAtr*atrPrior and low >= dualLow-0.25*atrPrior
+    bool baseHeld = not na(refBase) and close >= refBase-i_retainTolAtr*atrPrior
+    renewed := (upPulse or absorbConfirmed or (ups > dns and ups >= 1 and close > close[1])) and not na(lastPulse) and bar_index-lastPulse < n1h
+    execDecay := (not na(volMed) and volMed < i_execDecayX and ups == 0) or (dns >= 2 and dns > ups and close < close[1])
+    // Pressure belongs to one level. Separate tests by real retracement.
+    float testCap = live ? contCap : nz(cap,candCap)
+    if not na(testCap) and (na(pressureRef) or testCap != pressureRef)
+        pressureRef := testCap
+        pressureTests := 0
+        inZone := false
+        prevDepth := na
+        lastDepth := na
+        touchLow := na
+        touchAtr := na
+    if not na(testCap)
+        bool touch = high >= testCap-0.6*atrPrior and close <= testCap+i_breakMarginAtr*atrPrior and close >= testCap-1.5*atrPrior
+        if touch and not inZone
+            if not na(touchLow) and not na(touchAtr)
+                prevDepth := lastDepth
+                lastDepth := math.max(0.0,testCap-touchLow)/touchAtr
+            pressureTests += 1
+            inZone := true
+            touchLow := low
+            touchAtr := atrPrior
+        else if inZone
+            touchLow := math.min(touchLow,low)
+            if close < testCap-0.6*atrPrior and testCap-touchLow >= i_minRetraceAtr*touchAtr
+                inZone := false
+        else if not na(touchLow)
+            touchLow := math.min(touchLow,low)
+    bool shrink = not na(prevDepth) and not na(lastDepth) and lastDepth < prevDepth
+    // Explicit price response and derivative evidence BEFORE decision.
+    bool oiKnown = oiFresh and not na(oiPct1h)
+    bool oiRise = oiKnown and oiPct1h > oiNoiseFloor
+    bool oiDrop = oiKnown and oiPct1h < -oiNoiseFloor
+    bool oiSharp = oiFresh and oiNewSample and not na(oiDeltaPct) and oiDeltaPct < -i_oiAdverseMult*oiNoiseFloor
+    bool oiAgainstPrice = oiRise and close < close[1] and (not na(refBase) and close < refBase or dns > ups and dns >= 2)
+    bool oiLoss = not na(lossOi) and oiFresh and not na(oiLastFresh) and oiLastFresh > 0 and 100*(oiLastFresh/lossOi-1) < -i_oiAdverseMult*oiNoiseFloor
+    oiFailureObserved := oiKnown or (oiFresh and not na(lossOi))
+    oiMaterial := (oiSharp or oiLoss or (oiKnown and oiPct1h < -i_oiAdverseMult*oiNoiseFloor)) and not baseHeld and (not retained or not na(lossBar))
+    oiSupport := oiRise and (retained or baseHeld) and (renewed or higherLow)
+    derivConflict := oiAgainstPrice or oiMaterial
+    oiPath := not oiKnown and not oiSharp ? "UNOBSERVED" : oiMaterial ? "MATERIAL_DROP" : oiAgainstPrice ? "PRICE_CONFLICT" : oiSupport ? (ups >= 2 ? "PROGRESSIVE_BUILD" : "QUIET_BUILD") : oiDrop and (retained or baseHeld) ? "DELEVER_RETENTION" : oiRise and live and not renewed ? "POST_CLIMAX_RISK" : oiKnown ? "NON_COLLAPSE/FLAT" : "UNOBSERVED"
+    float extension = not na(refBase) ? (close-refBase)/atrPrior : na
+    noChase := live and not na(extension) and extension > i_noChaseAtr
+    bool stall = live and (execDecay or (not renewed and not na(legHigh) and close < legHigh-atrPrior))
+    fundingRisk := frUsable and frState == "HOT" and live and (stall or noChase)
+    bool premiumRisk = not na(premPct) and premPct > 0.1 and fundingRisk and stall
+    bool lsrSupport = lsrUsable and not na(lsrSlope) and lsrSlope < 0 and (retained or baseHeld) and (absorbConfirmed or renewed)
+    squeezeContext := liqCascadeNow and upPulse // side unknown: do not claim short liquidation
+    bool weakResponse = not na(impactUp) and not na(impactDown) and impactDown > 1.5*impactUp and dns > ups
+    bool cvdAgainst = i_useCvdSim and cvdSlope < 0 and dns > ups and not baseHeld
+    bool positiveConflict = derivConflict or cvdAgainst or (weakResponse and not baseHeld and not retained)
+    bool riskHigh = (fundingRisk and (stall or premiumRisk)) or (oiPath == "POST_CLIMAX_RISK" and stall)
+    // Loss transaction: one start, one resolution. Freeze anchor and ATR.
+    // Failed reclaim is not permitted to reopen a loss every candle.
+    bool lostNow = not na(refBase) and close < refBase-i_retainTolAtr*atrPrior
+    bool wasLost = not na(lossBar)
+    if lostNow and not wasLost
+        lossAnchor := refBase
+        lossAtr := atrPrior
+        lossBar := bar_index
+        lossOi := oiFresh ? oiLastFresh : na
+        washLow := low
+        washout := lossAnchor-low >= 2*lossAtr
+        failedReclaim := false
+        reclaimCount := 0
+        recoveryCap := na
+        recoveryFloor := na
+        recoveryBar := na
+        state := BJState.DEGRADED
+        event := "LOSS"
+        eventLevel := lossAnchor
+        eventMajor := true
+    else if wasLost
+        washLow := math.min(washLow,low)
+        washout := washout or lossAnchor-washLow >= 2*lossAtr
+        bool closedReclaim = close >= lossAnchor+i_breakMarginAtr*lossAtr
+        reclaimCount := closedReclaim ? reclaimCount+1 : 0
+        bool qualifiedReclaim = reclaimCount >= 2 and not positiveConflict and (renewed or higherLow or oiSupport or (lsrSupport and close > close[1]))
+        if qualifiedReclaim
+            event := failedReclaim ? "LATE RECLAIM" : "RECLAIM"
+            eventBull := true
+            eventMajor := true
+            eventLevel := lossAnchor
+            lastRecovery := bar_index
+            lossBar := na
+            lossAnchor := na
+            lossAtr := na
+            lossOi := na
+            failedReclaim := false
+            reclaimCount := 0
+            state := BJState.RESET
+            // A recovery gets a new attempt; old activation ceiling remains
+            // provenance after LIVE, otherwise it is replaced by fresh setup.
+            if not live
+                floor := na
+                cap := na
+                candFloor := math.min(washLow,priorLow)
+                candCap := priorHigh
+                candBar := bar_index
+            acceptCount := 0
+        else if not failedReclaim and bar_index-lossBar >= reclaimBars
+            failedReclaim := true
+            event := "RECLAIM FAILED"
+            eventMajor := true
+            eventLevel := lossAnchor
+        // Complete package vs price-only invalidation. No requirement for
+        // missing OI to become true. Structural failure is a separate reason.
+        bool originalLost = not na(original) and close < original-i_retainTolAtr*lossAtr
+        bool sustained = failedReclaim and bar_index-lossBar >= 2*reclaimBars and close < lossAnchor-i_retainTolAtr*lossAtr
+        bool hardPrice = failedReclaim and execDecay and (originalLost or sustained)
+        fullFailNow := not na(lossBar) and failedReclaim and execDecay and oiMaterial
+        structuralFailNow := not na(lossBar) and hardPrice and not fullFailNow
+        if fullFailNow or structuralFailNow
+            state := BJState.FAILURE
+            event := fullFailNow ? "FAILURE" : "PRICE FAILURE"
+            eventLevel := lossAnchor
+            eventMajor := true
+            archivedReason := fullFailNow ? "PRICE+OI+EXEC_FAILURE" : oiFailureObserved ? "PRICE_FAILURE; OI_PACKAGE_NOT_MET" : "PRICE_FAILURE; OI_UNOBSERVED"
+            archiveEpisode := episode
+            archiveTriggerTime := firstTriggerTime
+            archiveFloor := floor
+            archiveCap := cap
+            archivePending := true
+    // No promotions during a pending loss, failure, or the recovery candle.
+    bool blocked = not na(lossBar) or archivePending or event == "RECLAIM" or event == "LATE RECLAIM"
+    if not blocked
+        if not live
+            bool meaningfulBox = not na(candCap) and not na(candFloor) and candCap > candFloor and candCap-candFloor >= i_minBoxAtr*atrPrior and not na(sessionAtr) and candCap-candFloor >= i_minBoxSessAtr*sessionAtr
+            bool responseOK = close >= close[1] or absorbConfirmed or higherLow
+            bool buildProof = not na(episodeStart) and responseOK and (retained or higherLow or absorbConfirmed) and (ups >= 1 or absN >= 2 or (absN >= 1 and lsrSupport and higherLow)) and not positiveConflict
+            bool pressure = not na(cap) and pressureTests >= i_ceilMinTests and (shrink or higherLow) and renewed and baseHeld and not positiveConflict and close >= cap-0.6*atrPrior and close <= cap+i_breakMarginAtr*atrPrior
+            bool breakFirst = not na(cap) and bar_index > nz(candBar,bar_index) and close > cap+i_breakMarginAtr*atrPrior and (close[1] <= cap+i_breakMarginAtr*atrPrior or (close[1] > cap and close[2] <= cap+i_breakMarginAtr*atrPrior)) and (upPulse or (renewed and loc >= 0.65)) and not positiveConflict and baseHeld
+            if breakFirst
+                firstTrigger := bar_index
+                firstTriggerTime := time_close
+                firstPrice := close
+                legBase := cap
+                legHigh := high
+                legHighBar := bar_index
+                legLowAfter := low
+                pendingBase := cap
+                pendingBaseBar := bar_index
+                acceptCount := 0
+                acceptedOnce := false
+                state := BJState.LIVE_IGNITION
+                event := "LIVE"
+                eventBull := true
+                eventMajor := true
+                eventLevel := cap
+            else if not na(cap) and positiveConflict
+                state := BJState.DEGRADED
+            else if not na(cap) and close > cap+i_breakMarginAtr*atrPrior and not breakFirst
+                // Price crossed without eligible execution. Do not claim LIVE;
+                // retire the attempt only after a close above its cap persists.
+                if close[1] > cap+i_breakMarginAtr*atrPrior and close[2] > cap+i_breakMarginAtr*atrPrior
+                    floor := na
+                    cap := na
+                    candCap := priorHigh
+                    candFloor := math.min(nz(lastLow,priorLow),priorLow)
+                    candBar := bar_index
+                    state := BJState.RESET
+                else
+                    state := BJState.EXEC_ANOMALY_WATCH
+            else if pressure
+                state := BJState.NEAR_IGNITION
+                nearNow := true
+                if na(lastNearMark) or lastNearMark != attempt
+                    event := "NEAR"
+                    eventBull := true
+                    eventMajor := true
+                    eventLevel := cap
+                    lastNearMark := attempt
+            else if not na(cap)
+                state := state == BJState.ARMED_ROTATION ? BJState.ARMED_ROTATION : BJState.ARMED
+            else if meaningfulBox and buildProof and (burst or absN >= 2) and close >= candFloor and close <= candCap+i_breakMarginAtr*atrPrior
+                floor := candFloor
+                cap := candCap
+                original := nz(original,floor)
+                attempt += 1
+                candBar := bar_index
+                state := not na(lastRecovery) ? BJState.ARMED_ROTATION : BJState.ARMED
+                event := not na(lastRecovery) ? "REARM" : "ARMED"
+                eventBull := true
+                eventMajor := true
+                eventLevel := cap
+            else if buildProof
+                state := BJState.PREMOVE_BUILDUP
+                lastBuild := bar_index
+                if na(lastBuildMark)
+                    event := "BUILD"
+                    eventLevel := candFloor
+                    eventMajor := true
+                    lastBuildMark := bar_index
+            else if not na(episodeStart)
+                state := BJState.EXEC_ANOMALY_WATCH
+            else
+                state := BJState.OBSERVATION
+            // Pre-live stale attempt is an explicit expiry, NOT a hard failure.
+            // It requires loss of recent support/pressure plus no retained build.
+            if not na(episodeStart) and na(firstTrigger) and not na(lastBuild) and bar_index-nz(lastPulse,lastBuild) > prepExpiry and not renewed and not retained and not nearNow and not positiveConflict
+                state := BJState.RESET
+                archivePending := true
+                archivedReason := "PREMOVE_EXPIRED"
+                archiveEpisode := episode
+                archiveTriggerTime := na
+                archiveFloor := floor
+                archiveCap := cap
+                event := "EXPIRED"
+                eventLevel := nz(floor,candFloor)
+                eventMajor := true
+        else
+            // Accepted breakout is separate from first LIVE. Until acceptance,
+            // cap is tested but not written as accepted base.
+            float triggerLevel = nz(accepted,cap)
+            bool holdsBreak = close >= triggerLevel-i_breakMarginAtr*atrPrior and low >= triggerLevel-i_retainTolAtr*atrPrior
+            if not acceptedOnce
+                acceptCount := holdsBreak ? acceptCount+1 : 0
+                state := BJState.ACCEPTANCE_WATCH
+                if acceptCount >= acceptN and not positiveConflict
+                    accepted := cap
+                    acceptedOnce := true
+                    state := BJState.FOLLOW_THROUGH
+                    event := "ACCEPT"
+                    eventBull := true
+                    eventMajor := true
+                    eventLevel := accepted
+                else if bar_index-firstTrigger > acceptMaxBars
+                    state := BJState.DEGRADED
+            else
+                // Update candidate higher base using post-trigger confirmed pivots;
+                // promote only on a later retained response, never on the pivot alone.
+                if not na(pLo) and bar_index-i_pivotR > firstTrigger and pLo > accepted+0.1*atrPrior and (na(pendingBase) or pLo > pendingBase)
+                    pendingBase := pLo
+                    pendingBaseBar := bar_index
+                if not na(pendingBase) and pendingBase > accepted and bar_index > pendingBaseBar
+                    if close < pendingBase-i_retainTolAtr*atrPrior
+                        pendingBase := na
+                    else if low >= pendingBase-i_retainTolAtr*atrPrior and close >= pendingBase+0.3*atrPrior and (renewed or higherLow) and not positiveConflict
+                        accepted := pendingBase
+                        pendingBase := na
+                if not na(contCap) and contCap <= accepted
+                    contCap := na
+                    contConsumed := bar_index
+                // Freeze the next continuation ceiling only after pivot confirmation.
+                if na(contCap) and not na(pHi) and bar_index-i_pivotR > math.max(firstTrigger,nz(contConsumed,firstTrigger)) and pHi > accepted
+                    contCap := pHi
+                    contKnown := bar_index
+                bool secondaryBreak = not na(contCap) and bar_index > contKnown and close > contCap+i_breakMarginAtr*atrPrior and close[1] <= contCap+i_breakMarginAtr*atrPrior and (upPulse or (renewed and loc >= 0.65)) and holdsBreak and not positiveConflict and not riskHigh
+                if secondaryBreak
+                    secondary += 1
+                    lastSecondary := bar_index
+                    pendingBase := contCap
+                    pendingBaseBar := bar_index
+                    event := "CONT " + str.tostring(secondary)
+                    eventBull := true
+                    eventMajor := true
+                    eventLevel := contCap
+                    contCap := na
+                    contConsumed := bar_index
+                    legBase := accepted
+                    legHigh := high
+                    legHighBar := bar_index
+                    legLowAfter := low
+                    state := BJState.FOLLOW_THROUGH
+                else if positiveConflict or not holdsBreak
+                    state := BJState.DEGRADED
+                else if riskHigh or (noChase and stall)
+                    state := BJState.LATE_OVEREXTENDED
+                else if not na(lastSecondary) and bar_index-lastSecondary <= acceptN and renewed
+                    state := BJState.FOLLOW_THROUGH
+                else
+                    state := BJState.ACTIVE_CONTINUATION
+            if na(legHigh) or high > legHigh
+                legHigh := high
+                legHighBar := bar_index
+                legLowAfter := low
+            else
+                legLowAfter := math.min(nz(legLowAfter,low),low)
+    // Diagnostics are committed only here. No intrabar READY changes.
+    bool hasLive = not na(firstTrigger)
+    bool lossOpen = not na(lossBar)
+    retentionRatio := hasLive and legHigh > legBase ? (close-legBase)/(legHigh-legBase) : na
+    depthRatio := hasLive and legHigh > legBase ? (legHigh-legLowAfter)/(legHigh-legBase) : na
+    integrity := archivePending and state == BJState.FAILURE ? "FAILED" : lossOpen ? (failedReclaim ? "RECLAIM FAILED" : "LOSS PENDING") : not na(lastRecovery) and bar_index-lastRecovery <= reclaimBars ? "RECLAIMED" : not na(floor) ? "INTACT" : "CANDIDATE"
+    strength := lossOpen or positiveConflict or state == BJState.DEGRADED ? "WEAKENING" : hasLive and acceptedOnce ? (stall ? "RETAINED / STALL" : renewed ? "ACTIVE" : "RETAINED") : state == BJState.PREMOVE_BUILDUP or state == BJState.ARMED or state == BJState.NEAR_IGNITION ? "BUILDING" : "WATCH"
+    readiness := lossOpen or archivePending or positiveConflict ? "NOT READY" : hasLive ? (acceptedOnce and state != BJState.DEGRADED and not na(contCap) and pressureTests >= i_ceilMinTests and (shrink or higherLow) and renewed and close >= contCap-0.6*atrPrior and close <= contCap and not riskHigh ? "CONT PRESSURE" : "NOT PRE-LIVE") : state == BJState.NEAR_IGNITION ? (not na(lastRecovery) ? "REACTIVATION READY" : "PRESSURE READY") : state == BJState.ARMED_ROTATION ? "REACTIVATION ARMED" : state == BJState.ARMED ? "ARMED" : state == BJState.PREMOVE_BUILDUP ? "BUILD" : dormant ? "DORMANCY WATCH" : "WATCH"
+    continuation := not hasLive ? "—" : lossOpen ? "DEGRADING" : not acceptedOnce ? "PENDING" : stall ? "STALL" : state == BJState.FOLLOW_THROUGH ? "FOLLOW THROUGH" : state == BJState.DEGRADED ? "DEGRADED" : "ACTIVE"
+    risk := lossOpen ? (failedReclaim ? "FAILED RECLAIM" : "BASE LOSS") : positiveConflict ? "DERIV CONFLICT" : riskHigh ? "CROWDING / STALL" : noChase ? "NO CHASE" : squeezeContext ? "LIQ BURST (RAW)" : "—"
+    why := positiveConflict ? "CONTRADICTORY RESPONSE" : oiSupport ? "OI + RETENTION" : oiPath == "DELEVER_RETENTION" ? "DELEVER + HOLD" : lsrSupport ? "LSR FALL + RESPONSE" : absorbConfirmed ? "ABSORB RESPONSE" : upPulse ? "UP PULSE" : higherLow ? "HIGHER LOW" : frUsable and frState=="COLD" and (retained or baseHeld) ? "COLD FUNDING + HOLD" : "PRICE STRUCTURE"
+    if event != ""
+        lastEvent := event
+        lastEventBar := bar_index
+        eventEp := episode
+
+// 6B. Independent local reconstruction lane (research-only).
+// Source: 29-Nov Python conversation: two-sided confirmed pivot, fixed local cap,
+// 12-bar research window, closed break, quote AND trades expansion, cluster,
+// retained OI / recovery after contraction. Pine has no verified trade-count
+// or true quote feed. This lane therefore cannot issue a canonical trigger.
+// Proposed implementation details (not recovered exact Python formulas):
+// 2/2 pivot on 15m (6/6 on 5m); cap = high of confirmation window; quote = volume*close;
+// prior-6h median; cluster = 2/45m or 3/180m pulses from candidate confirmation onward.
+// OI support = fresh retained level vs confirmation snapshot OR observed rebuild
+// after contraction while price retains the local floor. No symbol-specific logic.
+// Same clock horizons on 5m and 15m. 5m remains exploratory.
+int locPivotN = is5m ? 6 : 2
+int locLifeN = f_minToBars(180)
+int locFastN = f_minToBars(45)
+int locWideN = f_minToBars(180)
+int locQuoteN = f_minToBars(360)
+int delayLifeN = f_minToBars(i_breakWait * 15)
+float locPivot = ta.pivotlow(low,locPivotN,locPivotN)
+float locCapCandidate = ta.highest(high,2*locPivotN+1)
+float locQuoteBase = ta.median(quoteProxy[1],locQuoteN)
+float locQuoteX = locQuoteBase > 0 ? quoteProxy/locQuoteBase : na
+bool locEnabled = i_local and (is15m or (is5m and i_local5))
+var int locStage = 0 // 0 idle, 1 local watch, 2 closed break pending, 3 proxy confirmed
+var int locId = 0
+var int locKnown = na
+var int locCross = na
+var int locProof = na
+var float locFloor = na
+var float locCap = na
+var float locAtr = na
+var float locOiStart = na
+var int locOiStartT = na
+var float locOiMin = na
+var float locPulseStart = na
+float locRolling3 = cumPulse - nz(cumPulse[locFastN],0.0)
+float locRolling12 = cumPulse - nz(cumPulse[locWideN],0.0)
+var bool locOiOK = false
+bool locMark = false
+if process and locEnabled
+    // Expiration or price loss ends only the LOCAL attempt, not the main episode.
+    if locStage != 0 and (bar_index-locKnown >= locLifeN or close < locFloor-i_retainTolAtr*locAtr or (locStage >= 2 and close <= locCap))
+        locStage := 0
+        locFloor := na
+        locCap := na
+        locKnown := na
+        locCross := na
+        locProof := na
+        locAtr := na
+        locOiStart := na
+        locOiStartT := na
+        locOiMin := na
+        locPulseStart := na
+        locOiOK := false
+    // Use only a pivot that becomes known NOW. Never inherit the primary cap.
+    // An active local setup stays frozen; a newer pivot cannot move it.
+    if locStage == 0 and not na(locPivot) and locCapCandidate > locPivot and close > locPivot and close <= locCapCandidate
+        locId += 1
+        locStage := 1
+        locKnown := bar_index
+        locFloor := locPivot
+        locCap := locCapCandidate
+        locAtr := atrPrior
+        locOiStart := oiFresh ? oiLastFresh : na
+        locOiStartT := oiFresh ? oiLastFreshT : na
+        locOiMin := locOiStart
+        locPulseStart := nz(cumPulse[1],0.0)
+    if locStage != 0
+        if oiFresh and oiNewSample and not na(locOiStart)
+            locOiMin := math.min(nz(locOiMin,oiLastFresh),oiLastFresh)
+        bool locOiKnown = oiFresh and not na(locOiStart) and locOiStart > 0 and not na(locOiStartT) and oiLastFreshT > locOiStartT and not na(locOiMin) and locOiMin > 0
+        bool locOiRetain = locOiKnown and 100*(oiLastFresh/locOiStart-1) >= -oiNoiseFloor
+        bool locOiRebuild = locOiKnown and locOiMin < locOiStart and 100*(oiLastFresh/locOiMin-1) > oiNoiseFloor and close >= locFloor
+        locOiOK := locOiRetain or locOiRebuild
+        if locStage == 1 and bar_index > locKnown and close > locCap+i_breakMarginAtr*locAtr
+            locStage := 2
+            locCross := bar_index
+        if locStage == 2
+            float locPulseSince = cumPulse-locPulseStart
+            float lp3 = math.min(locRolling3,locPulseSince)
+            float lp12 = math.min(locRolling12,locPulseSince)
+            bool lc = lp3 >= 2 or lp12 >= 3
+            // Price-range is NOT a substitute for trade count; label stays PROXY.
+            if close > locCap+i_breakMarginAtr*locAtr and locQuoteX >= 1.5 and lc and locOiOK and close > open
+                locStage := 3
+                locProof := bar_index
+                locMark := true
+
+// 6C. Independent delayed-execution WATCH (not a production trigger).
+// 29-Nov replay: 11 exclusive additional signals, zero +20% outcomes.
+// The watch remembers the price crossing even if the primary attempt retires.
+// All confirmations here are OHLCV proxies, not the Python trades/quote gate.
+var int delayStage = 0 // 0 idle, 1 pending, 2 observed proxy response
+var int delayStart = na
+var float delayLevel = na
+var float delayMargin = na
+var float delayFloor = na
+var float delayAtr = na
+bool delayEnabled = i_delayWatch and (is15m or (is5m and i_local5))
+if process and delayEnabled
+    bool primaryEvent = event == "LIVE" or str.startswith(event,"CONT ")
+    if delayStage > 0 and (bar_index-delayStart >= delayLifeN or close <= delayLevel or (not na(delayFloor) and close < delayFloor-i_retainTolAtr*delayAtr) or archivePending)
+        delayStage := 0
+        delayLevel := na
+        delayStart := na
+        delayMargin := na
+        delayFloor := na
+        delayAtr := na
+    float prevCeil = not na(firstTrigger[1]) ? contCap[1] : cap[1]
+    float prevFloor = not na(firstTrigger[1]) ? nz(accepted[1],cap[1]) : floor[1]
+    float marginNow = i_breakMarginAtr*atrPrior
+    bool crossed = not na(prevCeil) and close[1] <= prevCeil+marginNow and close > prevCeil+marginNow
+    if delayStage == 0 and crossed and not primaryEvent and not archivePending and na(lossBar) and not na(atrPrior)
+        delayStage := 1
+        delayStart := bar_index
+        delayLevel := prevCeil
+        delayMargin := marginNow
+        delayFloor := prevFloor
+        delayAtr := atrPrior
+    if delayStage == 1 and bar_index > delayStart and close > delayLevel+delayMargin and upPulse and not derivConflict and na(lossBar)
+        delayStage := 2
+    if primaryEvent and delayStage > 0 and not na(eventLevel) and math.abs(eventLevel-delayLevel) <= syminfo.mintick*0.5
+        delayStage := 0
+        delayStart := na
+        delayLevel := na
+        delayMargin := na
+        delayFloor := na
+        delayAtr := na
+
+// 7. Historical structure drawing. Each horizontal segment starts at the
+// confirmation/commit bar. Never backdate a pivot or move an old segment.
+// A level is retired on loss/failure or replacement. Historical segments
+// remain visible, bounded to 150 line objects for Basic.
+var array<line> finished = array.new<line>()
+f_segment(line old, float level, color col, string sty, int w, bool visible) =>
+    line next = old
+    float target = visible ? level : na
+    bool changed = na(old) ? not na(target) : na(target) or line.get_y1(old) != target
+    if changed
+        if not na(old)
+            line.set_extend(old,extend.none)
+            line.set_x2(old,time_close)
+            array.push(finished,old)
+            if array.size(finished)>140
+                line.delete(array.shift(finished))
+        next := na
+        if not na(target)
+            next := line.new(time_close,target,time_close+barMs,target,xloc=xloc.bar_time,extend=extend.right,color=col,style=sty,width=w)
+    next
+var line lCandidateCap = na
+var line lCandidateFloor = na
+var line lFloor = na
+var line lCap = na
+var line lAccepted = na
+var line lCont = na
+var line lLoss = na
+var line lEpochPre = na
+var line lEpochLow = na
+var line lOriginal = na
+// Local exploratory levels are active-only. Retired primary levels remain archived.
+f_localLine(line old, float level, color col, string sty, int startT, bool visible) =>
+    line next = old
+    if not visible or na(level) or na(startT)
+        if not na(old)
+            line.delete(old)
+        next := na
+    else if na(old) or line.get_y1(old) != level or line.get_x1(old) != startT
+        if not na(old)
+            line.delete(old)
+        next := line.new(startT,level,time_close+barMs,level,xloc=xloc.bar_time,extend=extend.right,color=col,style=sty,width=1)
+    next
+var line lLocalCap = na
+var line lLocalFloor = na
+var int locDrawTime = na
+bool lost = not na(lossBar)
+bool failed = state == BJState.FAILURE or archivePending
+bool liveNow = not na(firstTrigger)
+if process
+    // Candidates are drawn only when meaningful and fixed for a preparation
+    // window, not every rolling candle during idle observation.
+    bool drawCandidate = i_showZones and not failed and not lost and not na(episodeStart) and not liveNow and na(floor) and not na(candCap) and candCap>candFloor
+    if locEnabled and locStage > 0 and locKnown == bar_index
+        locDrawTime := time_close
+    bool drawLocal = i_showZones and i_localLines and locEnabled and locStage>0
+    lLocalCap := f_localLine(lLocalCap,locCap,color.new(color.fuchsia,20),line.style_dashed,locDrawTime,drawLocal)
+    lLocalFloor := f_localLine(lLocalFloor,locFloor,color.new(color.blue,30),line.style_dotted,locDrawTime,drawLocal)
+    lCandidateCap := f_segment(lCandidateCap,candCap,color.new(color.yellow,45),line.style_dashed,1,drawCandidate)
+    lCandidateFloor := f_segment(lCandidateFloor,candFloor,color.new(color.teal,40),line.style_dashed,1,drawCandidate)
+    lFloor := f_segment(lFloor,floor,color.new(color.red,0),line.style_solid,2,i_showZones and not failed and not lost)
+    lCap := f_segment(lCap,cap,color.new(color.yellow,0),line.style_solid,2,i_showZones and not failed and not lost and (not liveNow or not acceptedOnce))
+    lAccepted := f_segment(lAccepted,accepted,color.new(color.teal,0),line.style_solid,2,i_showZones and not failed and not lost)
+    lCont := f_segment(lCont,contCap,color.new(color.orange,0),line.style_solid,2,i_showZones and not failed and not lost and liveNow)
+    lLoss := f_segment(lLoss,lossAnchor,color.new(color.red,0),line.style_dashed,2,i_showZones and not failed and lost)
+    lOriginal := f_segment(lOriginal,original,color.new(color.gray,65),line.style_dotted,1,i_showZones and i_mode!=BJUi.CLEAN and not failed and not lost and not na(episodeStart))
+    lEpochPre := f_segment(lEpochPre,epochPre,color.new(color.aqua,45),line.style_dotted,1,i_showZones and i_mode!=BJUi.CLEAN and not failed and not lost and burst)
+    lEpochLow := f_segment(lEpochLow,epochLow,color.new(color.purple,45),line.style_dotted,1,i_showZones and i_mode!=BJUi.CLEAN and not failed and not lost and burst)
+
+// Current levels on price scale only; no history clutter from repeated labels.
+plot(i_showZones and not failed and not lost ? floor : na,"Protected floor",color=color.red,display=display.price_scale,format=format.price,precision=8)
+plot(i_showZones and not failed and not lost and (not liveNow or not acceptedOnce) ? cap : na,"Activation ceiling",color=color.yellow,display=display.price_scale,format=format.price,precision=8)
+plot(i_showZones and not failed and not lost ? accepted : na,"Accepted base",color=color.teal,display=display.price_scale,format=format.price,precision=8)
+plot(i_showZones and not failed and not lost ? contCap : na,"Continuation ceiling",color=color.orange,display=display.price_scale,format=format.price,precision=8)
+plot(i_showZones and lost and not failed ? lossAnchor : na,"Loss anchor",color=color.red,display=display.price_scale,format=format.price,precision=8)
+
+// One event per decision candle. Labels are small, anchored to decision bar,
+// not to an invented price far from the candles. No FOLLOW_THROUGH spam.
+var array<label> labels = array.new<label>()
+if process and i_showEvents and eventMajor and event != ""
+    bool bearish = event == "LOSS" or event == "RECLAIM FAILED" or event == "FAILURE" or event == "PRICE FAILURE"
+    bool setupOnly = event == "BUILD" or event == "ARMED" or event == "REARM" or event == "NEAR"
+    bool bullish = eventBull and not setupOnly
+    color ec = bearish ? color.new(color.red,10) : bullish ? color.new(color.green,15) : color.new(color.orange,20)
+    // CLEAN reduces repetitive low-level marks. All decisions and alerts remain intact.
+    bool minor = event == "LOSS" or event == "RECLAIM FAILED" or event == "RECLAIM" or event == "LATE RECLAIM"
+    if i_mode != BJUi.CLEAN or (event != "EXPIRED" and event != "BUILD" and (not minor or i_minorMarks))
+        label lb = label.new(bar_index,bearish?high:low,event,yloc=bearish?yloc.abovebar:yloc.belowbar,style=bearish?label.style_label_down:label.style_label_up,color=ec,textcolor=color.white,size=size.tiny)
+        array.push(labels,lb)
+        if array.size(labels)>i_histEvents
+            label.delete(array.shift(labels))
+if process and locMark and i_showEvents and i_localMarks
+    label ll = label.new(bar_index,low,"LOCAL WATCH",yloc=yloc.belowbar,style=label.style_label_up,color=color.new(color.purple,20),textcolor=color.white,size=size.tiny)
+    array.push(labels,ll)
+    if array.size(labels)>i_histEvents
+        label.delete(array.shift(labels))
+plotchar(i_showPulses and i_mode!=BJUi.CLEAN and process and pulse,"Pulse proxy","·",location.belowbar,color=color.gray,size=size.tiny,show_last=300)
+plotchar(i_showAbsorb and i_mode!=BJUi.CLEAN and process and absorbConfirmed,"Absorption response proxy","A",location.abovebar,color=color.teal,size=size.tiny,show_last=300)
+
+// 8. Mobile-first display: 10 short rows, including exact governing price.
+// Avoid long concatenated evidence or missing-family strings in table cells.
+var table panel = table.new(position.bottom_right,2,11,bgcolor=color.new(color.black,10),border_width=0)
+f_row(int r,string k,string v,color c) =>
+    table.cell(panel,0,r,k,text_color=color.silver,text_size=size.tiny,text_halign=text.align_left)
+    table.cell(panel,1,r,v,text_color=c,text_size=size.tiny,text_halign=text.align_right)
+f_num(float x) => na(x)?"—":str.tostring(x,"#.##")
+string stateShort = state==BJState.OBSERVATION?"WATCH":state==BJState.EXEC_ANOMALY_WATCH?"EXEC WATCH":state==BJState.PREMOVE_BUILDUP?"BUILD":state==BJState.ARMED?"ARMED":state==BJState.ARMED_ROTATION?"REARM":state==BJState.NEAR_IGNITION?"NEAR":state==BJState.LIVE_IGNITION?"LIVE":state==BJState.ACCEPTANCE_WATCH?"ACCEPT?":state==BJState.FOLLOW_THROUGH?"FOLLOW":state==BJState.ACTIVE_CONTINUATION?"CONTINUE":state==BJState.LATE_OVEREXTENDED?"LATE RISK":state==BJState.RESET?"RESET":state==BJState.DEGRADED?"DEGRADED":"FAILED"
+if barstate.islast and i_showPanel
+    f_row(0,"BJ 9.1",feedWork?(is5m?"5m R":"15m P"):"5m / 15m",color.white)
+    f_row(1,"State",feedWork?stateShort:"NO DECISION",lost or failed?color.red:state==BJState.NEAR_IGNITION or state==BJState.LIVE_IGNITION?color.lime:color.white)
+    f_row(2,"Base",integrity,lost or failed?color.red:integrity=="INTACT"?color.lime:color.orange)
+    f_row(3,"Ready",readiness,readiness=="PRESSURE READY" or readiness=="REACTIVATION READY" or readiness=="CONT PRESSURE"?color.lime:color.orange)
+    f_row(4,"OI 1h",oiFresh and not na(oiPct1h)?f_num(oiPct1h)+"%":"—",oiFresh?color.white:color.gray)
+    f_row(5,"FR / LS",(frUsable?f_num(frPct)+"%":"—")+" / "+(lsrUsable?f_num(lsrLast):"—"),fundingRisk?color.orange:color.white)
+    f_row(6,"Risk",risk,risk=="—"?color.gray:color.orange)
+    f_row(7,"Data",str.tostring(feedsObs)+"/"+str.tostring(feedsOn)+" · PARTIAL",color.gray)
+    string localTxt = not locEnabled?"OFF":locStage==0?"—":locStage==1?"BOX":locStage==2?"BREAK?":"SEEN P"
+    string delayTxt = not delayEnabled?"OFF":delayStage==0?"—":delayStage==1?"CROSS?":"RESP P"
+    f_row(8,"Local / Delay",localTxt+" / "+delayTxt,locStage >= 2 or delayStage >= 1 ? color.orange : color.silver)
+    // R9.1 (audit A5): HTF context TF is htfTF ("15" on 5m charts, "240" on 15m) —
+    // the label is DYNAMIC; R9.0 hardcoded "4h" which was wrong on 5m. Disclosed risk
+    // context only, deliberately NOT a decision gate (T6: UP 15.7% vs DOWN 7.9%
+    // conditional — gating would drop carrying events).
+    string htfLbl = (tfSec <= 300 ? "15m" : "4h") + " trend"
+    string htfTxt = na(htfSlope)?"—":htfSlope>0?"UP":htfSlope<0?"DOWN":"FLAT"
+    f_row(9,htfLbl,htfTxt,htfSlope>0?color.lime:htfSlope<0?color.orange:color.silver)
+    // Show the actual governing level; ARMED is not an entry recommendation.
+    float nextLevel = lost ? lossAnchor : failed ? na : liveNow ? contCap : nz(cap,candCap)
+    string levelKind = lost ? "Reclaim" : liveNow ? "Next cap" : not na(cap) ? "Frozen cap" : "Watch cap"
+    f_row(10,levelKind,na(nextLevel)?"—":str.tostring(nextLevel,format.mintick),lost?color.red:color.yellow)
+
+// 9. Machine-readable output, one alert per committed event.
+f_j(float x) => na(x)?"null":str.tostring(x,"#0.########")
+if process and eventMajor and event!="" and i_alertJson and barstate.isrealtime
+    string payload = '{"system":"BJ_R9_1","symbol":"'+syminfo.ticker+'","profile":"'+profileName+'","event":"'+event+'","time":'+str.tostring(time_close)+',"episode":'+str.tostring(eventEp)+',"attempt":'+str.tostring(attempt)+',"epoch":'+str.tostring(epoch)+',"state":"'+stateShort+'","integrity":"'+integrity+'","readiness":"'+readiness+'","strength":"'+strength+'","continuation":"'+continuation+'","risk":"'+risk+'","reason":"'+why+'","oiPath":"'+oiPath+'","missing":"'+missingFam+'","floor":'+f_j(floor)+',"ceiling":'+f_j(cap)+',"accepted":'+f_j(accepted)+',"continuationCeiling":'+f_j(contCap)+',"eventLevel":'+f_j(eventLevel)+',"firstTrigger":'+f_j(firstTriggerTime)+',"oi1h":'+f_j(oiPct1h)+',"fr":'+f_j(frPct)+',"lsr":'+f_j(lsrLast)+',"htfSlope":'+f_j(htfSlope)+'}'
+    alert(payload,alert.freq_once_per_bar_close)
+
+// Data Window: numeric audit channels; text diagnostics optionally logged.
+f_stateCode(BJState x) =>
+    x==BJState.OBSERVATION?0:x==BJState.EXEC_ANOMALY_WATCH?1:x==BJState.PREMOVE_BUILDUP?2:x==BJState.ARMED?3:x==BJState.ARMED_ROTATION?4:x==BJState.NEAR_IGNITION?5:x==BJState.LIVE_IGNITION?6:x==BJState.ACCEPTANCE_WATCH?7:x==BJState.FOLLOW_THROUGH?8:x==BJState.ACTIVE_CONTINUATION?9:x==BJState.LATE_OVEREXTENDED?10:x==BJState.RESET?11:x==BJState.DEGRADED?12:13
+plot(f_stateCode(state),"State code 0–13",display=display.data_window)
+plot(episode,"Episode",display=display.data_window)
+plot(attempt,"Attempt",display=display.data_window)
+plot(epoch,"Epoch",display=display.data_window)
+plot(original,"Original base",display=display.data_window)
+plot(floor,"Protected floor history",display=display.data_window)
+plot(cap,"Frozen activation cap",display=display.data_window)
+plot(accepted,"Accepted higher base",display=display.data_window)
+plot(contCap,"Continuation cap",display=display.data_window)
+plot(epochPre,"Epoch pre-cluster close",display=display.data_window)
+plot(epochLow,"Epoch cluster low",display=display.data_window)
+plot(firstTriggerTime,"First trigger UTC ms",display=display.data_window)
+plot(secondary,"Secondary count",display=display.data_window)
+plot(lossAnchor,"Frozen loss anchor",display=display.data_window)
+plot(failedReclaim?1:0,"Failed reclaim latch",display=display.data_window)
+plot(oiEff,"OI raw",display=display.data_window)
+plot(oiFresh?oiPct1h:na,"OI 1h %",display=display.data_window)
+plot(oiFresh?oiPct15m:na,"OI 15m %",display=display.data_window)
+plot(oiFresh?oiPct4h:na,"OI 4h %",display=display.data_window)
+plot(oiAgeBars,"OI age bars",display=display.data_window)
+plot(oiNoiseFloor,"OI noise %",display=display.data_window)
+plot(frUsable?frPct:na,"Funding %",display=display.data_window)
+plot(frPctRank,"Funding rank",display=display.data_window)
+plot(lsrUsable?lsrLast:na,"LS accounts",display=display.data_window)
+plot(lsrSlope,"LS log slope",display=display.data_window)
+plot(premPct,"Premium feed units",display=display.data_window)
+plot(lqBuyV,"LQ BUY raw",display=display.data_window)
+plot(lqSellV,"LQ SELL raw",display=display.data_window)
+plot(lqBuy6h,"LQ BUY 6h observed sum",display=display.data_window)
+plot(lqSell6h,"LQ SELL 6h observed sum",display=display.data_window)
+plot(lqBuyCov,"LQ BUY 6h coverage",display=display.data_window)
+plot(lqSellCov,"LQ SELL 6h coverage",display=display.data_window)
+plot(aggPct1h,"Venue OI mean %",display=display.data_window)
+plot(aggN,"Venue count",display=display.data_window)
+plot(spotClose,"Same-asset spot close",display=display.data_window)
+plot(cvdDeltaBar,"CVD SIM proxy",display=display.data_window)
+plot(htfSlope,"Confirmed HTF slope",display=display.data_window)
+plot(volX,"Relative volume",display=display.data_window)
+plot(rngX,"Relative range",display=display.data_window)
+plot(impactUp,"Up price impact proxy",display=display.data_window)
+plot(impactDown,"Down price impact proxy",display=display.data_window)
+plot(deltaProxy,"Close-location volume delta proxy",display=display.data_window)
+plot(quote1h,"1h volume x price proxy",display=display.data_window)
+plot(quote4h,"4h volume x price proxy",display=display.data_window)
+plot(episodeQuote,"Episode volume x price proxy",display=display.data_window)
+plot(liveNow and legHigh>legBase?(close-legBase)/(legHigh-legBase):na,"Leg retained progress",display=display.data_window)
+plot(liveNow and legHigh>legBase?(legHigh-legLowAfter)/(legHigh-legBase):na,"Leg pullback depth",display=display.data_window)
+plot(pressureTests,"Independent ceiling tests",display=display.data_window)
+plot(derivConflict?1:0,"Derivative contradiction",display=display.data_window)
+plot(oiMaterial?1:0,"Material OI adverse",display=display.data_window)
+plot(locEnabled?locStage:na,"Local research stage (0–3)",display=display.data_window)
+plot(locEnabled?locFloor:na,"Local confirmed floor",display=display.data_window)
+plot(locEnabled?locCap:na,"Local frozen ceiling",display=display.data_window)
+plot(locEnabled?locQuoteX:na,"Local quote proxy x (not true quote)",display=display.data_window)
+plot(delayEnabled?delayStage:na,"Delayed execution WATCH stage",display=display.data_window)
+plot(delayEnabled?delayLevel:na,"Delayed execution WATCH level",display=display.data_window)
+if process and i_mode==BJUi.FORENSIC and eventMajor
+    log.info("BJ8.6 {0} ep={1} attempt={2} event={3} OI={4} reason={5} archive={6}",stateShort,episode,attempt,event,oiPath,why,archivedReason)
