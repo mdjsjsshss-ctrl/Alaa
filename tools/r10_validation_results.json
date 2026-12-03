@@ -1,0 +1,167 @@
+{
+  "generated_utc": "2026-12-03T17:18:38.040947+00:00",
+  "source": "Binance USDⓈ-M Futures fapi klines + openInterestHist",
+  "per_symbol": [
+    {
+      "symbol": "RIVERUSDT",
+      "tf": "5m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 37,
+      "up_with_net_sell": 10,
+      "down_pulses": 34,
+      "down_with_net_buy": 0,
+      "loc_delta_conflicts": 360,
+      "oi_build_gt_2pct_1h": 60,
+      "oi_build_without_pulse": 50
+    },
+    {
+      "symbol": "RIVERUSDT",
+      "tf": "15m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 31,
+      "up_with_net_sell": 15,
+      "down_pulses": 40,
+      "down_with_net_buy": 3,
+      "loc_delta_conflicts": 311,
+      "oi_build_gt_2pct_1h": 65,
+      "oi_build_without_pulse": 44
+    },
+    {
+      "symbol": "ALLOUSDT",
+      "tf": "5m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 45,
+      "up_with_net_sell": 11,
+      "down_pulses": 24,
+      "down_with_net_buy": 5,
+      "loc_delta_conflicts": 376,
+      "oi_build_gt_2pct_1h": 2,
+      "oi_build_without_pulse": 2
+    },
+    {
+      "symbol": "ALLOUSDT",
+      "tf": "15m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 40,
+      "up_with_net_sell": 9,
+      "down_pulses": 31,
+      "down_with_net_buy": 4,
+      "loc_delta_conflicts": 355,
+      "oi_build_gt_2pct_1h": 1,
+      "oi_build_without_pulse": 1
+    },
+    {
+      "symbol": "FHEUSDT",
+      "tf": "5m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 58,
+      "up_with_net_sell": 13,
+      "down_pulses": 48,
+      "down_with_net_buy": 5,
+      "loc_delta_conflicts": 323,
+      "oi_build_gt_2pct_1h": 36,
+      "oi_build_without_pulse": 22
+    },
+    {
+      "symbol": "FHEUSDT",
+      "tf": "15m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 54,
+      "up_with_net_sell": 18,
+      "down_pulses": 43,
+      "down_with_net_buy": 7,
+      "loc_delta_conflicts": 363,
+      "oi_build_gt_2pct_1h": 13,
+      "oi_build_without_pulse": 2
+    },
+    {
+      "symbol": "ALGOUSDT",
+      "tf": "5m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 41,
+      "up_with_net_sell": 3,
+      "down_pulses": 45,
+      "down_with_net_buy": 10,
+      "loc_delta_conflicts": 353,
+      "oi_build_gt_2pct_1h": 84,
+      "oi_build_without_pulse": 61
+    },
+    {
+      "symbol": "ALGOUSDT",
+      "tf": "15m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 36,
+      "up_with_net_sell": 11,
+      "down_pulses": 40,
+      "down_with_net_buy": 5,
+      "loc_delta_conflicts": 361,
+      "oi_build_gt_2pct_1h": 27,
+      "oi_build_without_pulse": 11
+    },
+    {
+      "symbol": "STRKUSDT",
+      "tf": "5m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 41,
+      "up_with_net_sell": 12,
+      "down_pulses": 36,
+      "down_with_net_buy": 6,
+      "loc_delta_conflicts": 335,
+      "oi_build_gt_2pct_1h": 80,
+      "oi_build_without_pulse": 59
+    },
+    {
+      "symbol": "STRKUSDT",
+      "tf": "15m",
+      "bars": 1000,
+      "eval_bars": 975,
+      "up_pulses": 38,
+      "up_with_net_sell": 13,
+      "down_pulses": 34,
+      "down_with_net_buy": 7,
+      "loc_delta_conflicts": 362,
+      "oi_build_gt_2pct_1h": 30,
+      "oi_build_without_pulse": 12
+    }
+  ],
+  "deterministic": {
+    "T1_epoch_anchor_separation": {
+      "r91_dual_uses_expired_ref": true,
+      "r91_retained": true,
+      "r10_retained_active_only": false,
+      "fixed": true
+    },
+    "T2_acceptance_split": {
+      "r91_accept_fires_despite_conflict": true,
+      "r10_clean_count": 1,
+      "r10_conflicts_logged": 1,
+      "r10_accept_fires": false,
+      "fixed": true
+    },
+    "T3_margin_freeze": {
+      "r91_threshold_moves_with_atr": 100.2,
+      "r10_threshold_frozen": 100.3,
+      "cross_without_move_under_r91": true,
+      "cross_without_move_under_r10": false,
+      "fixed": true
+    },
+    "T4_cap_lifecycle": {
+      "final_state": "CONSUMED",
+      "fixed": true
+    },
+    "T5_loss_independence": {
+      "r91_blocks_candidate": true,
+      "r10_allows_candidate": true,
+      "fixed": true
+    }
+  }
+}
