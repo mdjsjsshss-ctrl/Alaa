@@ -1,0 +1,1452 @@
+//@version=6
+// ══════════════════════════════════════════════════════════════════════════
+// BLACK JOHN v7.1 — COMMON FINGERPRINT ENGINE (CFE) — MTF
+// ══════════════════════════════════════════════════════════════════════════
+// هذا الإصدار ينفذ كامل مراجعة المهندس الوكيل لـ v7.0 (21 ملاحظة) بعد
+// التحقق منها سطرًا بسطر في الكود المصدري. رموز الإصلاح [R-01]..[R-21]
+// تقابل أرقام ملاحظات المراجعة بالترتيب.
+//
+//  [R-01] حرج: الحالة 6 تُضاف إلى مسار الترقية عبر independentPostBreakZone
+//          فقط — لم يعد إنشاء حلقة LONG/SHORT جديدة بعد الاختراق معطلًا.
+//  [R-02] حرج: السقف المرفوض (CSI=REJECTED) تناقض بنيوي صريح يمنع ARMED.
+//          سياسة السقف المتصلب/المرفوض المعلنة:
+//            ARMED    : ممنوع إذا كان السقف المرشح REJECTED عند الترقية.
+//            NEAR     : مسموح فقط لسقف WEAKENED أو INTACT (بالحكم الجاري).
+//            IGNITION : الاختراق القياسي فقط لسقف WEAKENED/INTACT؛ الاختراق
+//                       فوق سقف متصلب/مرفوض يتطلب شريطًا أقوى (0.5TR خلف
+//                       المستوى، موضع إغلاق 0.65، حجم 1.5x) ويُصنَّف تحول
+//                       أدلة جديد IGNITION_NEW_EVIDENCE لا امتدادًا للبصمة.
+//  [R-03] حرج: فصل BREAKOUT / ACCEPTANCE / BREAKOUT_REJECTION — الحالة 5 لا
+//          تنتقل تلقائيًا إلى 6؛ القبول يتطلب acceptCloses إغلاقًا مؤكدًا
+//          خلف المستوى، والفشل يعيد stage 3 ما دامت القاعدة صالحة، مع سقف
+//          محاولات breakRejectMax ينهي الحلقة عند بلوغه.
+//  [R-04] حرج: فصل CSI_AT_ARMING (frozenCsiV — سجل تاريخي لا يُمس) عن
+//          CSI_CURRENT (csiCurV — حكم متجدد على المستوى المجمد عبر عدادات
+//          fCap*). خط المرشحين والأدلة يعمل كل شمعة مؤكدة طوال الحلقة —
+//          التجميد يشمل سعرَي القاعدة/السقف فقط لا الأدلة نفسها.
+//  [R-05] حرج: نبضات F2 اتجاهية منفصلة f2UpProbes (LONG) وf2DnProbes (SHORT)
+//          مع موضع الإغلاق داخل الشمعة. التسمية الصادقة VOLUME_PULSE_PROXY
+//          لأن بيانات Taker Buy/Sell الحقيقية غير متاحة على الرسم.
+//  [R-06] درجة البصمة مطبَّعة: score10 = مجموع(w·F)/مجموع(w الفعالة)×10.
+//          غياب OI يُستثنى من المقام (دليل مفقود لا يساوي دليلًا سلبيًا)
+//          ولا يتحول غيابه إلى دليل إيجابي.
+//  [R-07] F1 يفصل انضغاط السعر (compRatio/baseWidthAtr) عن هدوء التداول
+//          (volCompress) ويضيف استمرارية النطاق (stableLow6).
+//  [R-08] منطق مستقل HIGHER_BASE (يغذي F3 في LONG) وLOWER_CEILING (يغذي
+//          F3 في SHORT) بتسلسل مستويات مؤهلة، لا باللمسات والاستعادات فقط.
+//  [R-09] مرساة النبضات: oldestUpOff/oldestDnOff (أقدم نبضة اتجاهية) تحدد
+//          بداية التسلسل؛ preEpochClose وepochLow/epochHigh تُحسب ضمن نافذة
+//          الحلقة الفعلية لا عند أحدث نبضة.
+//  [R-10] غياب OI لا يوقف البنية السعرية: المرشحون وCSI والنبضات تستمر في
+//          التحديث، وتتوقف الترقيات التي تتطلب OI فقط (OI_UNAVAILABLE).
+//          oiStreakNeeded = max(oiMinStreak, 13) يفصل توفر قيمة OI واحدة عن
+//          اكتمال سلسلة التغير المطلوبة لحساب oiROC.
+//  [R-11] تفسير OI اتجاهي منفصل: oiLongPath/oiShortPath (بناء/احتفاظ/تسليم
+//          متناقض/حياد) — لا يُشارك المحركان حكمًا واحدًا منحازًا للصعود.
+//  [R-12] كشف الفجوات بهامش 1.5x (يلتقط فقد شمعة واحدة بالضبط)، فصل فجوة
+//          السعر/الوقت عن فجوة سلسلة OI، ومنع نبضات ما قبل الفجوة من دخول
+//          بصمة ما بعدها (lastGapBar).
+//  [R-13] دمج Pivots المتقاربة (ضمن tolerance المرتبط بالتقلب) في Price
+//          Zone واحدة مع الإبقاء على عدادات الارتطام/الضعف/الرفض/الاستعادة.
+//  [R-14] حكم CSI مركب بدرجات: WEAKENED يتطلب weak>=2 أو weakRun>=2 (تسلسل
+//          إغلاقات اختبار متصاعدة) — لا قفزة من INTACT على واقعة واحدة.
+//  [R-15] انتقالات تراجع صريحة: 2->1 (BUILD_STALLED) و1->0 (STRUCTURE_LOST)
+//          وتحديث السبب عند فقد القاعدة/السقف أو انتهاء صلاحية الأدلة.
+//  [R-16] IGNITION يُقيَّم قبل NEAR داخل الشمعة نفسها — أولوية الحالة الأعلى
+//          واضحة ولا يتأخر الاشتعال بسبب ترتيب الشروط.
+//  [R-17] دورة خطة كاملة: planMaxHold يسري بعد الهدف الأول، إبطال بنيوي عند
+//          خسارة القاعدة/السقف (state 6)، خطة SHORT مناظرة كاملة، وسجل نتائج
+//          الخطة منفصل عن محرك اكتشاف البنية.
+//  [R-18] NO_CHASE بوابة فعلية للخطة: امتداد أكبر من chaseMaxExt من
+//          القاعدة/السقف المحمي أو وقف أبعد من chaseStopAtr×ATR يمنع تفعيل
+//          الخطة ويُسجَّل السبب — التحليل البنيوي يستمر بغض النظر عنها.
+//  [R-19] سياق MTF بحالات UP/DOWN/UNKNOWN صريحة (لا يتحول الغياب إلى دليل
+//          اتجاهي)، إطار 60 دقيقة يُقرأ من الرسم نفسه، و"؟" بدل سهم هابط
+//          افتراضي عند غياب القيمة.
+//  [R-20] chart.is_standard ضمن عقد الرسم — تُرفض الشموع الاصطناعية
+//          (Heikin Ashi/Renko/Line Break...) التي تعرض OHLC محسوبًا لا حقيقيًا.
+//  [R-21] مرساة نافذة التحليل تُثبَّت عند تحميل السكربت (var) — لا تنزلق مع
+//          وصول شموع جديدة؛ سياسة تهيئة معلنة وقابلة لإعادة الإنتاج.
+//
+// إضافات من فحصنا الخاص (لم تذكرها المراجعة):
+//  [X-1] عبارة واحدة لكل سطر في الملف كله (ضمان ترجمة بلا التباس).
+//  [X-2] إزالة كود ميت: recentProbes وlastClosedRV (كانتا تُحسبان ولا
+//          تُقرآن)، مع الإبقاء على lastEpisodeBaseBorn كسجل تدقيق فقط.
+//
+// منهجية البصمة المشتركة (من سجل الأنماط السبعين P1..P70):
+//    F1 انضغاط القاعدة الهادئة (P1, P17, P19, P38, P42, P46, P50)
+//    F2 نبضات حجم اتجاهية متكررة بلا خسارة قاعدة (P1, P2, P8, P51, P52)
+//    F3 احتفاظ بالقاعدة أو قاعدة أعلى/سقف أدنى (P1, P4, P7, P12, P22, P40)
+//    F4 ضعف السقف CSI — تسلسل إغلاقات اختبار متصاعدة (P54)
+//    F5 فرع OI اتجاهي متماسك: بناء/احتفاظ/تسليم (P43..P52)
+//    F6 القرب من السقف المُضعَّف (P54 NEAR_IGNITION)
+//  ملاحظة منهجية: نسب CSI المذكورة تاريخيًا (51.5% مقابل 26.4% للمجموعة
+//  الضابطة، وقبول 20.6% للسقف غير المُضعَّف) مراجع قياس سابقة وليست نتائج
+//  مثبتة بمجرد ورودها هنا؛ الحكم النهائي يبقى للقياس الأمامي المستمر.
+//
+// قواعد غير قابلة للتفاوض (مستمرّة):
+//  * القرارات على الشموع المغلقة فقط. لا إعادة رسم. لا نظر للمستقبل.
+//  * سياق HTF بقيم مؤكدة فقط: إزاحة [1] مع lookahead_on.
+//  * التنبيهات تطلق مرة واحدة على شمعة الانتقال المغلقة.
+//  * محرك بحثي — ليست نصيحة مالية.
+// ══════════════════════════════════════════════════════════════════════════
+indicator("BLACK JOHN | Common Fingerprint Engine v7.1 MTF", "BJ v7.1 CFE", overlay = true, max_bars_back = 800, max_labels_count = 90, max_lines_count = 40, max_boxes_count = 10)
+
+// ── 01 | عقد البيانات والعرض ─────────────────────────────────────────────
+string G1 = "01 | عقد البيانات والعرض"
+int    analysisBars = input.int(5000, "أقصى عدد شموع للتحليل", minval = 300, maxval = 10000, group = G1)
+string viewMode     = input.string("BALANCED", "نمط العرض", options = ["CLEAN", "BALANCED", "DETAILED", "DEBUG"], group = G1, tooltip = "CLEAN: خطوط واشتعال فقط • BALANCED: + أحداث ولوحة • DETAILED: + مرشحون وحالة CSI • DEBUG: + علامات اختبارات CSI")
+string panelPosStr  = input.string("أعلى يمين", "موقع اللوحة", options = ["أعلى يمين", "أعلى يسار", "أسفل يمين", "أسفل يسار"], group = G1)
+bool   useOI        = input.bool(true, "سلسلة OI الاختيارية (عقود Binance)", group = G1)
+string oiOverride   = input.string("", "رمز OI بديل (فارغ = تلقائي)", group = G1)
+int    oiMinStreak  = input.int(20, "أقل استمرارية شموع OI متصلة", minval = 10, maxval = 100, group = G1, tooltip = "الحد الأدنى الفعلي 13 لأن سلسلة oiROC تحتاج 13 قيمة — يفصل توفر قيمة واحدة عن اكتمال سلسلة التغير.")
+bool   enableShort  = input.bool(true, "محرك الاتجاه الهابط المناظر", group = G1)
+bool   enablePlan   = input.bool(true, "رسم خطة الصفقة عند الاشتعال", group = G1)
+float  hideFar      = input.float(45.0, "إخفاء الخطوط النشطة الأبعد من %", minval = 5, maxval = 300, group = G1)
+
+bool modeClean    = viewMode == "CLEAN"
+bool modeBalanced = viewMode == "BALANCED"
+bool modeDetailed = viewMode == "DETAILED"
+bool modeDebug    = viewMode == "DEBUG"
+bool panelOn      = modeBalanced or modeDetailed or modeDebug
+bool eventsOn     = not modeClean
+bool zonesOn      = modeDetailed or modeDebug
+bool csiMarksOn   = modeDebug
+
+// ── 02 | بنية القاعدة والسقف ─────────────────────────────────────────────
+string G2 = "02 | بنية القاعدة والسقف"
+int    left                = input.int(4, "تأكيد Pivot الأيسر", minval = 2, maxval = 12, group = G2)
+int    right               = input.int(3, "تأكيد Pivot الأيمن", minval = 2, maxval = 10, group = G2)
+int    candidateAge        = input.int(96, "عمر المرشح (شموع)", minval = 24, maxval = 250, group = G2)
+float  zoneTR              = input.float(0.55, "منطقة الاختبار × وسيط TR", minval = 0.2, maxval = 1.5, step = 0.05, group = G2)
+int    baseTestsNeeded     = input.int(2, "أقل دفاعات منفصلة للقاعدة", minval = 2, maxval = 5, group = G2)
+int    capTestsNeeded      = input.int(2, "أقل اختبارات منفصلة للسقف", minval = 2, maxval = 5, group = G2)
+int    minimumDistinctBars = input.int(3, "أقل تباعد بين اختبارات المستوى", minval = 2, maxval = 12, group = G2)
+float  volPulseMult        = input.float(1.8, "نبضة الحجم / وسيط 24", minval = 1.2, maxval = 5.0, step = 0.1, group = G2)
+float  nearTR              = input.float(0.8, "مسافة NEAR × وسيط TR", minval = 0.3, maxval = 3.0, step = 0.1, group = G2)
+int    afterFailureBars    = input.int(12, "تأخير قاعدة مستقلة بعد الإبطال", minval = 3, maxval = 60, group = G2)
+float  rearmDistanceTR     = input.float(1.0, "بُعد المنطقة المستقلة الجديدة × TR", minval = 0.4, maxval = 4.0, step = 0.1, group = G2)
+int    acceptCloses        = input.int(2, "إغلاقات قبول مؤكدة خلف المستوى", minval = 1, maxval = 5, group = G2, tooltip = "[R-03] القبول الحقيقي للاختراق يتطلب هذا العدد من الإغلاقات المتتالية خلف السقف/تحت الأرضية قبل الانتقال إلى ACCEPTANCE.")
+int    breakRejectMax      = input.int(3, "أقصى اختراقات فاشلة قبل إنهاء الحلقة", minval = 1, maxval = 6, group = G2)
+
+// ── 03 | البصمة المشتركة: الأوزان والعتبات ────────────────────────────────
+string G3 = "03 | البصمة المشتركة"
+float  wF1            = input.float(1.5, "وزن F1: انضغاط القاعدة الهادئة", minval = 0, maxval = 3, step = 0.1, group = G3)
+float  wF2            = input.float(2.0, "وزن F2: نبضات الحجم الاتجاهية", minval = 0, maxval = 3, step = 0.1, group = G3)
+float  wF3            = input.float(2.0, "وزن F3: احتفاظ القاعدة / تصعيدها", minval = 0, maxval = 3, step = 0.1, group = G3)
+float  wF4            = input.float(2.5, "وزن F4: ضعف السقف CSI", minval = 0, maxval = 3, step = 0.1, group = G3, tooltip = "أقوى مكون منفرد في البصمة المشتركة. الدرجة مطبعة إلى 10 حسب مجموع الأوزان الفعالة [R-06].")
+float  wF5            = input.float(1.0, "وزن F5: تماسك OI الاتجاهي", minval = 0, maxval = 3, step = 0.1, group = G3)
+float  wF6            = input.float(1.0, "وزن F6: القرب من السقف", minval = 0, maxval = 3, step = 0.1, group = G3)
+int    f1Window       = input.int(60, "نافذة سريان الانضغاط (شموع)", minval = 10, maxval = 200, group = G3)
+int    probeWindow    = input.int(48, "نافذة عد نبضات الحجم", minval = 12, maxval = 120, group = G3)
+int    probeMin       = input.int(2, "أقل نبضات اتجاهية للبصمة F2", minval = 1, maxval = 10, group = G3)
+float  buildThreshold = input.float(5.0, "عتبة بناء البصمة (من 10)", minval = 1, maxval = 10, step = 0.5, group = G3)
+float  armThreshold   = input.float(7.0, "عتبة ARMED (من 10)", minval = 3, maxval = 10, step = 0.5, group = G3)
+float  cposMin        = input.float(0.55, "أقل متوسط موضع إغلاق دفاعات القاعدة", minval = 0.40, maxval = 0.90, step = 0.05, group = G3)
+bool   useMTFFilter   = input.bool(true, "فلتر السياق 1h/4h لترقية ARMED", group = G3, tooltip = "يمنع ترقية LONG فقط عندما يكون السياقان 1h و4h هابطين مؤكدين معًا (والعكس لمحرك SHORT). الغياب أو الجهول لا يُعد دليلًا اتجاهيًا [R-19].")
+
+// ── 04 | ذكاء السقف CSI ──────────────────────────────────────────────────
+string G4 = "04 | ذكاء السقف CSI"
+float  weakTestAtr = input.float(0.10, "أقل تصعيد إغلاق الاختبار / ATR (ضعف)", minval = 0, maxval = 0.5, step = 0.05, group = G4, tooltip = "الاختبار يُضعِف السقف عندما يُغلق أعلى من إغلاق الاختبار السابق بهذا الهامش — المشترون يمتصون عند السقف. [R-14] التصنيف WEAKENED يتطلب تسلسلًا (weak>=2 أو weakRun>=2) لا واقعة واحدة.")
+float  rejectAtr   = input.float(0.50, "عمق الرفض القوي / ATR", minval = 0.1, maxval = 1.5, step = 0.05, group = G4)
+float  rejectCpos  = input.float(0.45, "أعلى موضع إغلاق يُعد معه الرفض قويًا", minval = 0.1, maxval = 0.6, step = 0.05, group = G4)
+int    csiRejectN  = input.int(3, "اختبارات بلا أي ضعف = رفض السقف", minval = 2, maxval = 8, group = G4, tooltip = "قياس CSI: >=3 اختبارات بلا ضعف → قبول 20.6% فقط. السقف يُرفض: يُمنع ARMED عليه [R-02] ولا تُرقّى NEAR.")
+
+// ── 05 | خطة الصفقة ──────────────────────────────────────────────────────
+string G5 = "05 | خطة الصفقة"
+float planStopAtr  = input.float(0.25, "هامش الوقف خلف القاعدة المحمية / ATR", minval = 0.05, maxval = 1.5, step = 0.05, group = G5)
+float planT1R      = input.float(1.0, "الهدف الأول (R)", minval = 0.25, maxval = 5.0, step = 0.25, group = G5)
+float planT2R      = input.float(2.0, "الهدف الثاني (R)", minval = 0.5, maxval = 8.0, step = 0.25, group = G5)
+int   planMaxHold  = input.int(96, "أقصى متابعة خطة متفعلة (شموع)", minval = 12, maxval = 300, group = G5, tooltip = "[R-17] يسري على الخطة النشطة وبعد الهدف الأول على السواء.")
+float chaseMaxExt  = input.float(0.18, "NO_CHASE: أقصى امتداد من القاعدة/السقف", minval = 0.02, maxval = 1.0, step = 0.01, group = G5, tooltip = "[R-18] إذا تجاوز السعر عند الاشتعال هذه النسبة من القاعدة المحمية (LONG) أو تحت السقف المحمي (SHORT) تُمنع الخطة ويسجل السبب، ويستمر التحليل البنيوي.")
+float chaseStopAtr = input.float(8.0, "NO_CHASE: أقصى مسافة وقف × ATR", minval = 2.0, maxval = 30.0, step = 0.5, group = G5)
+
+// ── 06 | عقد السياق ──────────────────────────────────────────────────────
+bool  symbolOK       = syminfo.prefix == "BINANCE" and str.endswith(syminfo.ticker, "USDT.P")
+bool  standardChart  = chart.is_standard
+float chartSeconds   = timeframe.in_seconds()
+bool  timedChart     = not na(chartSeconds) and chartSeconds > 0
+bool  chartOK        = symbolOK and timedChart and standardChart
+// [R-21] مرساة نافذة التحليل تُثبَّت مرة واحدة عند تحميل السكربت ولا تنزلق
+// مع وصول شموع جديدة — سياسة تهيئة معلنة وقابلة لإعادة الإنتاج.
+var int analysisStartBar = na
+if na(analysisStartBar)
+    analysisStartBar := math.max(0, last_bar_index - analysisBars + 1)
+bool inAnalysisWindow = bar_index >= analysisStartBar
+int  analysisBarsSeen = bar_index - analysisStartBar + 1
+string oiSymbol       = str.length(oiOverride) > 0 ? oiOverride : syminfo.tickerid + "_OI"
+
+// ── 07 | سياق الأطر الأعلى — إعلان عالمي صريح (قيم مؤكدة فقط) ──────────────
+// هذه السلاسل هي المصدر الوحيد لسياق tf1/tf4، معلنة في النطاق العام قبل أي
+// استخدام لاحق (اللوحة/الفلاتر). قيم مؤكدة فقط: [1] مع lookahead_on.
+[t1c, t1m]      = request.security(syminfo.tickerid, "60",  [close[1], ta.ema(close, 20)[1]], lookahead = barmerge.lookahead_on)
+[t4c, t4m]      = request.security(syminfo.tickerid, "240", [close[1], ta.ema(close, 20)[1]], lookahead = barmerge.lookahead_on)
+[oiQ, oiBucket] = request.security(oiSymbol, timeframe.period, [close, time], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+float tf1close   = t1c
+float tf1mean    = t1m
+float tf4close   = t4c
+float tf4mean    = t4m
+float oiQuantity = oiQ
+bool  tf1valid   = timedChart and chartSeconds < timeframe.in_seconds("60")
+bool  tf4valid   = timedChart and chartSeconds < timeframe.in_seconds("240")
+float e20        = ta.ema(close, 20)
+// [R-19] حالات صريحة: 1 = صعود مؤكد | -1 = هبوط مؤكد | 0 = UNKNOWN/غير متوفر.
+// إطار 60 دقيقة يُقرأ من الرسم نفسه؛ الغياب لا يتحول إلى دليل اتجاهي.
+int tf1Ctx = switch
+    not tf1valid and not (timedChart and chartSeconds == timeframe.in_seconds("60")) => 0
+    tf1valid and not na(tf1close) and not na(tf1mean) and tf1close > tf1mean => 1
+    tf1valid and not na(tf1close) and not na(tf1mean) and tf1close < tf1mean => -1
+    timedChart and chartSeconds == timeframe.in_seconds("60") and not na(e20) and close > e20 => 1
+    timedChart and chartSeconds == timeframe.in_seconds("60") and not na(e20) and close < e20 => -1
+    => 0
+int tf4Ctx = switch
+    tf4valid and not na(tf4close) and not na(tf4mean) and tf4close > tf4mean => 1
+    tf4valid and not na(tf4close) and not na(tf4mean) and tf4close < tf4mean => -1
+    => 0
+bool tf1up   = tf1Ctx == 1
+bool tf1down = tf1Ctx == -1
+bool tf4up   = tf4Ctx == 1
+bool tf4down = tf4Ctx == -1
+
+// ── 08 | الميزات الأولية — نطاق عام، تُحسب كل شمعة ────────────────────────
+float tr           = ta.tr(true)
+float atr          = ta.atr(14)
+float medTR        = ta.median(tr[1], 24)
+float medTRlong    = ta.median(tr[1], 96)
+float medVol       = ta.median(volume[1], 24)
+float medVolLong   = ta.median(volume[1], 96)
+float rv           = medVol > 0 ? volume / medVol : na
+float rsiV         = ta.rsi(close, 14)
+float pivotLo      = ta.pivotlow(low, left, right)
+float pivotHi      = ta.pivothigh(high, left, right)
+float closePos     = high > low ? (close - low) / (high - low) : 0.5
+float pastLow24    = ta.lowest(low[1], 24)
+float pastHigh24   = ta.highest(high[1], 24)
+float prior12Low   = ta.lowest(low, 12)
+float prior12High  = ta.highest(high, 12)
+float stableLow6   = ta.lowest(low, 6)
+int   expectedBarMs = timedChart ? int(chartSeconds * 1000.0) : 0
+// [R-12] هامش 1.5x: فقد شمعة واحدة يعطي فاصل 2.0x بالضبط — كان الحد 2x
+// (> وليس >=) يفوّته. فجوة السعر/الوقت منفصلة عن فجوة سلسلة OI (oiAligned).
+bool  isGap        = timedChart and not na(time[1]) and time - time[1] > expectedBarMs * 1.5
+
+// F1 — بصمة الانضغاط الهادئ [R-07]: تقلص مدى 24 مقابل 96 + قاعدة محدودة
+// العرض + هدوء تداول (وسيط حجم 24 لا يتجاوز وسيط 96) + استمرارية النطاق.
+float compRatio    = medTRlong > 0 ? medTR / medTRlong : na
+float baseWidthAtr = atr > 0 ? (pastHigh24 - pastLow24) / atr : na
+float volCompress  = medVolLong > 0 ? medVol / medVolLong : na
+bool  f1Now        = not na(compRatio) and compRatio <= 0.92 and not na(baseWidthAtr) and baseWidthAtr <= 6.0 and not na(volCompress) and volCompress <= 1.05 and not na(stableLow6) and not na(pastLow24) and stableLow6 >= pastLow24 - medTR * 1.5
+int   bsComp       = ta.barssince(f1Now)
+bool  f1Recent     = not na(bsComp) and bsComp <= f1Window
+
+// F2 — نبضات الحجم الاتجاهية (VOLUME_PULSE_PROXY) [R-05, R-09, R-12]
+// لا توجد بيانات Taker Buy/Sell حقيقية على الرسم — التسمية صادقة: وكيل نبضة
+// حجم موجه بإغلاق الشمعة وموضع الإغلاق داخل مداها، وليس "تنفيذًا مؤكدًا".
+// نبضات ما قبل فجوة البيانات لا تدخل بصمة ما بعدها (lastGapBar).
+var int lastGapBar = na
+int  upProbes    = 0
+int  dnProbes    = 0
+int  upCloseP    = 0
+int  dnCloseP    = 0
+int  oldestUpOff = na
+int  oldestDnOff = na
+for i = 0 to probeWindow - 1
+    bool postGapPulse = na(lastGapBar) or bar_index - i >= lastGapBar
+    bool volPulse = postGapPulse and not na(rv[i]) and rv[i] >= volPulseMult and not na(tr[i]) and tr[i] >= medTR[i] * 0.9
+    bool upDir = close[i] > open[i] and closePos[i] >= 0.5
+    bool dnDir = close[i] < open[i] and closePos[i] <= 0.5
+    if volPulse and upDir
+        upProbes += 1
+        oldestUpOff := i
+        if i <= 2
+            upCloseP += 1
+    if volPulse and dnDir
+        dnProbes += 1
+        oldestDnOff := i
+        if i <= 2
+            dnCloseP += 1
+bool f2UpProbes = upProbes >= probeMin
+bool f2DnProbes = dnProbes >= probeMin
+// [R-09] مرساة التسلسل عند أقدم نبضة اتجاهية: أدنى/أعلى سعر من شمعة ما قبل
+// أقدم نبضة حتى الآن — لا عند أحدث نبضة.
+float upEpochLow  = na
+float upEpochHigh = na
+if not na(oldestUpOff)
+    for i = 0 to oldestUpOff + 1
+        upEpochLow  := na(upEpochLow)  ? low[i]  : math.min(upEpochLow,  low[i])
+        upEpochHigh := na(upEpochHigh) ? high[i] : math.max(upEpochHigh, high[i])
+float dnEpochLow  = na
+float dnEpochHigh = na
+if not na(oldestDnOff)
+    for i = 0 to oldestDnOff + 1
+        dnEpochLow  := na(dnEpochLow)  ? low[i]  : math.min(dnEpochLow,  low[i])
+        dnEpochHigh := na(dnEpochHigh) ? high[i] : math.max(dnEpochHigh, high[i])
+
+// ── 09 | مسار OI — نظام غير اتجاهي وتفسير اتجاهي منفصل [R-11] ─────────────
+bool oiAligned = useOI and not na(oiQuantity) and oiQuantity > 0 and oiBucket == time
+var int oiCount = 0
+if barstate.isconfirmed
+    oiCount := not inAnalysisWindow or isGap or not oiAligned ? 0 : oiCount + 1
+float  oiROC   = oiCount >= 13 and oiQuantity[12] > 0 ? oiQuantity / oiQuantity[12] - 1 : na
+string oiRegime = not useOI ? "OFF" : na(oiROC) ? "UNOBSERVED" : oiROC > 0.02 ? "RISING" : oiROC >= -0.035 ? "FLAT" : "FALLING"
+bool  pUp12 = not na(close[12]) and close > close[12] * 1.001
+bool  pDn12 = not na(close[12]) and close < close[12] * 0.999
+// تفسير LONG: ارتفاع OI مع هبوط السعر = عقود بيع جديدة (تناقض)؛ انخفاضه مع
+// هبوط السعر = تسليم مشترين (تناقض). البناء/الاحتفاظ/التسليم_الاحتفاظي متماسك.
+string oiLongPath = switch
+    oiRegime == "OFF" => "OFF"
+    oiRegime == "UNOBSERVED" => "UNOBSERVED"
+    oiRegime == "RISING" and pDn12 => "CONTRA_NEW_SHORTS"
+    oiRegime == "RISING" and pUp12 => "BUILD"
+    oiRegime == "FLAT" and pUp12 => "RETENTION"
+    oiRegime == "FLAT" and pDn12 => "NEUTRAL"
+    oiRegime == "FALLING" and pUp12 => "DELEV_RET"
+    oiRegime == "FALLING" and pDn12 => "CONTRA_UNWIND"
+    => "UNDECIDED"
+bool oiLongCoherent      = oiLongPath == "BUILD" or oiLongPath == "RETENTION" or oiLongPath == "DELEV_RET"
+bool oiLongContradiction = oiLongPath == "CONTRA_NEW_SHORTS" or oiLongPath == "CONTRA_UNWIND"
+// تفسير SHORT المناظر: ارتفاع OI مع صعود السعر = عقود شراء جديدة (تناقض)؛
+// انخفاضه مع صعود السعر = تغطية بائعين/خطر انضغاط (تناقض).
+string oiShortPath = switch
+    oiRegime == "OFF" => "OFF"
+    oiRegime == "UNOBSERVED" => "UNOBSERVED"
+    oiRegime == "RISING" and pUp12 => "CONTRA_NEW_LONGS"
+    oiRegime == "RISING" and pDn12 => "BUILD"
+    oiRegime == "FLAT" and pDn12 => "RETENTION"
+    oiRegime == "FLAT" and pUp12 => "NEUTRAL"
+    oiRegime == "FALLING" and pDn12 => "DELEV_RET"
+    oiRegime == "FALLING" and pUp12 => "CONTRA_SQUEEZE"
+    => "UNDECIDED"
+bool oiShortCoherent      = oiShortPath == "BUILD" or oiShortPath == "RETENTION" or oiShortPath == "DELEV_RET"
+bool oiShortContradiction = oiShortPath == "CONTRA_NEW_LONGS" or oiShortPath == "CONTRA_SQUEEZE"
+// [R-06] الدليل المفقود (OI غير مرصود) يُستثنى من مقام الدرجة — لا يصبح
+// دليلًا سلبيًا ولا إيجابيًا.
+bool oiObserved = useOI and oiRegime != "OFF" and oiRegime != "UNOBSERVED"
+// [R-10] الحد الأدنى الفعلي 13 = طول سلسلة oiROC — يفصل توفر قيمة واحدة عن
+// اكتمال سلسلة التغير.
+int  oiStreakNeeded = useOI ? math.max(oiMinStreak, 13) : 0
+bool complete  = chartOK and not na(medTR) and medTR > 0 and not na(medVol) and medVol > 0 and analysisBarsSeen >= 120 and (not useOI or oiCount >= oiStreakNeeded)
+float tolerance = medTR * zoneTR
+
+// ── 10 | دوال مساعدة (معلنة قبل أي استخدام) ──────────────────────────────
+// [R-14] حكم CSI مركب بدرجات: 2 = WEAKENED (تسلسل تصعيد weak>=2 أو weakRun>=2)
+// | 1 = INTACT | 0 = HARDENED (رفض قوي حاضر) | -1 = REJECTED (اختبارات كافية
+// بلا أي ضعف). واقعة تصعيد واحدة لا تُقفز من INTACT إلى WEAKENED.
+f_csiVerdict(int tests, int weak, int reject, int weakRun) =>
+    reject >= 1 ? 0 : (weak >= 2 or weakRun >= 2) ? 2 : tests >= csiRejectN and weak == 0 ? -1 : 1
+
+f_csiName(int v) =>
+    v == 2 ? "WEAKENED" : v == 1 ? "INTACT" : v == 0 ? "HARDENED" : "REJECTED"
+
+// [R-13] دمج Pivot متقارب داخل منطقة قائمة (سماحية مرتبطة بالتقلب) مع
+// الإبقاء على عدادات الارتطام/الضعف/الرفض/الاستعادة كما هي. يعيد true إذا
+// جرى الدمج (فيُلغى الدفع كمرشح جديد).
+f_zoneMerge(array<float> prices, array<bool> valids, float newPivot, float tol) =>
+    bool merged = false
+    if array.size(prices) > 0
+        for j = 0 to array.size(prices) - 1
+            if not merged and array.get(valids, j) and math.abs(array.get(prices, j) - newPivot) <= tol
+                array.set(prices, j, (array.get(prices, j) + newPivot) / 2.0)
+                merged := true
+    merged
+
+// ── 11 | الحالة الدائمة — محرك LONG ──────────────────────────────────────
+var array<float> bPrice    = array.new_float()
+var array<int>   bBorn     = array.new_int()
+var array<int>   bTest     = array.new_int()
+var array<int>   bReclaim  = array.new_int()
+var array<float> bCpos     = array.new_float()
+var array<int>   bLast     = array.new_int()
+var array<bool>  bValid    = array.new_bool()
+var array<float> cPrice    = array.new_float()
+var array<int>   cBorn     = array.new_int()
+var array<int>   cTest     = array.new_int()
+var array<float> cLastClose = array.new_float()
+var array<int>   cWeak     = array.new_int()
+var array<int>   cWeakRun  = array.new_int()
+var array<int>   cReject   = array.new_int()
+var array<int>   cLast     = array.new_int()
+var array<bool>  cValid    = array.new_bool()
+
+var int    episode             = 0
+var int    stage               = 0
+var int    armedAt             = na
+var int    firstBreakAt        = na
+var int    firstBreakBar       = na
+var int    failureAt           = na
+var float  frozenBase          = na
+var float  frozenCeiling       = na
+var int    frozenCsiV          = 1
+var float  preEpochClose       = na
+var float  epochLow            = na
+var int    belowCount          = 0
+var int    acceptCount         = 0
+var int    breakRejects        = 0
+var bool   nearSent            = false
+var bool   firstSent           = false
+var bool   recoverySent        = false
+var string lastReason          = "INITIAL_OBSERVATION"
+var int    lastEpisodeBaseBorn = na
+var float  lastQualifiedBase   = na
+var float  lastQualifiedCap    = na
+var int    lastQualifiedBaseTests = 0
+var int    lastQualifiedReclaims  = 0
+var int    lastQualifiedCapTests  = 0
+var float  lastQualifiedBaseCpos  = 0.5
+var int    lastCsiV            = 1
+var int    csiCurV             = 1
+var int    lastCapWeak         = 0
+var int    lastCapReject       = 0
+var float  lastScore           = 0.0
+var int    lastProbes          = 0
+var string lastOiPath          = "UNOBSERVED"
+var string lastSOiPath         = "UNOBSERVED"
+var bool   lastOiAligned       = false
+var float  lastClosedPrice     = na
+// [R-04] عدادات CSI الجاري على السقف المجمد (CSI_CURRENT) — تُهيأ عند التفعيل
+// من مرشح السقف المختار ثم تتحدث كل شمعة مؤكدة طوال الحلقة.
+var int    fCapTests    = 0
+var int    fCapWeak     = 0
+var int    fCapReject   = 0
+var int    fCapWeakRun  = 0
+var int    fCapLast     = na
+var float  fCapPrevClose = na
+// [R-08] تسلسل المستويات المؤهلة (تُحدَّث عند اختيار مستوى مؤهل مختلف)
+var float  lastBaseLvl  = na
+var int    lastBaseBorn = na
+var float  prevBaseLvl  = na
+var float  lastCapLvl   = na
+var int    lastCapBorn  = na
+var float  prevCapLvl   = na
+var bool   lowerCapEvG  = false
+
+// أحداث one-shot — تُعاد تهيئتها كل شمعة وتُثبَّت على الإغلاق فقط
+bool evArmed       = false
+bool evNear        = false
+bool evIgn         = false
+bool evFail        = false
+bool evRecover     = false
+bool evRej         = false
+bool evGap         = false
+bool csiTestEvent  = false
+bool csiWeakEvent  = false
+bool csiRejectEvent = false
+
+// ── 12 | محرك LONG — يُقيَّم على الشموع المغلقة فقط ──────────────────────
+// [R-10] غياب OI لا يوقف هذا المحرك: البنية السعرية وCSI والنبضات تتحدث دائمًا،
+// وتتوقف الترقيات (ARMED) فقط عبر بوابة complete.
+if barstate.isconfirmed and chartOK and inAnalysisWindow
+    lastOiAligned := oiAligned
+    lastOiPath := oiLongPath
+    lastSOiPath := oiShortPath
+    lastClosedPrice := close
+    lastProbes := upProbes
+    if isGap
+        array.clear(bPrice)
+        array.clear(bBorn)
+        array.clear(bTest)
+        array.clear(bReclaim)
+        array.clear(bCpos)
+        array.clear(bLast)
+        array.clear(bValid)
+        array.clear(cPrice)
+        array.clear(cBorn)
+        array.clear(cTest)
+        array.clear(cLastClose)
+        array.clear(cWeak)
+        array.clear(cWeakRun)
+        array.clear(cReject)
+        array.clear(cLast)
+        array.clear(cValid)
+        stage := 9
+        evGap := true
+        lastReason := "SPLIT_UNCERTAIN_DATA_GAP"
+        frozenBase := na
+        frozenCeiling := na
+        armedAt := na
+        firstBreakAt := na
+        firstBreakBar := na
+        belowCount := 0
+        acceptCount := 0
+        breakRejects := 0
+        lastGapBar := bar_index
+    else
+        // (أ) [R-04] CSI الجاري على السقف المجمد — يتحدث طوال الحلقة (3..6)
+        if not na(frozenCeiling) and stage >= 3 and stage <= 6 and bar_index - fCapLast >= minimumDistinctBars and high >= frozenCeiling - tolerance and close <= frozenCeiling + tolerance * 0.25
+            if not na(fCapPrevClose) and close > fCapPrevClose + weakTestAtr * atr
+                fCapWeak += 1
+                fCapWeakRun += 1
+                csiWeakEvent := true
+            else
+                fCapWeakRun := 0
+            if close < frozenCeiling - rejectAtr * atr and closePos < rejectCpos
+                fCapReject += 1
+                csiRejectEvent := true
+            fCapTests += 1
+            fCapPrevClose := close
+            fCapLast := bar_index
+            csiTestEvent := true
+        csiCurV := f_csiVerdict(fCapTests, fCapWeak, fCapReject, fCapWeakRun)
+        // (ب) خط المرشحين — يعمل كل شمعة مؤكدة (لا تجميد للأدلة) [R-04, R-13]
+        if array.size(bPrice) > 0
+            for j = 0 to array.size(bPrice) - 1
+                if array.get(bValid, j)
+                    float lv = array.get(bPrice, j)
+                    int age = bar_index - array.get(bBorn, j)
+                    if age > candidateAge or close < lv - tolerance * 0.8
+                        array.set(bValid, j, false)
+                    else if bar_index - array.get(bLast, j) >= minimumDistinctBars and low <= lv + tolerance and close >= lv + medTR * 0.12
+                        array.set(bTest, j, array.get(bTest, j) + 1)
+                        array.set(bCpos, j, array.get(bCpos, j) + closePos)
+                        if low <= lv + tolerance * 0.4 and close > lv + medTR * 0.25
+                            array.set(bReclaim, j, array.get(bReclaim, j) + 1)
+                        array.set(bLast, j, bar_index)
+        if array.size(cPrice) > 0
+            for j = 0 to array.size(cPrice) - 1
+                if array.get(cValid, j)
+                    float lv = array.get(cPrice, j)
+                    int age = bar_index - array.get(cBorn, j)
+                    if age > candidateAge or close > lv + tolerance * 0.75
+                        array.set(cValid, j, false)
+                    else if bar_index - array.get(cLast, j) >= minimumDistinctBars and high >= lv - tolerance and close <= lv + tolerance * 0.25
+                        float prevTC = array.get(cLastClose, j)
+                        if not na(prevTC) and close > prevTC + weakTestAtr * atr
+                            array.set(cWeak, j, array.get(cWeak, j) + 1)
+                            array.set(cWeakRun, j, array.get(cWeakRun, j) + 1)
+                            csiWeakEvent := true
+                        else
+                            array.set(cWeakRun, j, 0)
+                        if close < lv - rejectAtr * atr and closePos < rejectCpos
+                            array.set(cReject, j, array.get(cReject, j) + 1)
+                            csiRejectEvent := true
+                        array.set(cTest, j, array.get(cTest, j) + 1)
+                        array.set(cLastClose, j, close)
+                        array.set(cLast, j, bar_index)
+                        csiTestEvent := true
+        if not na(pivotLo) and not na(pastLow24) and pastLow24 >= pivotLo - tolerance
+            if not f_zoneMerge(bPrice, bValid, pivotLo, tolerance)
+                array.push(bPrice, pivotLo)
+                array.push(bBorn, bar_index)
+                array.push(bTest, 1)
+                array.push(bReclaim, 0)
+                array.push(bCpos, closePos[right])
+                array.push(bLast, bar_index)
+                array.push(bValid, true)
+        if not na(pivotHi)
+            if not f_zoneMerge(cPrice, cValid, pivotHi, tolerance)
+                array.push(cPrice, pivotHi)
+                array.push(cBorn, bar_index)
+                array.push(cTest, 1)
+                array.push(cLastClose, close[right])
+                array.push(cWeak, 0)
+                array.push(cWeakRun, 0)
+                array.push(cReject, 0)
+                array.push(cLast, bar_index)
+                array.push(cValid, true)
+        if array.size(bPrice) > 36
+            array.shift(bPrice)
+            array.shift(bBorn)
+            array.shift(bTest)
+            array.shift(bReclaim)
+            array.shift(bCpos)
+            array.shift(bLast)
+            array.shift(bValid)
+        if array.size(cPrice) > 36
+            array.shift(cPrice)
+            array.shift(cBorn)
+            array.shift(cTest)
+            array.shift(cLastClose)
+            array.shift(cWeak)
+            array.shift(cWeakRun)
+            array.shift(cReject)
+            array.shift(cLast)
+            array.shift(cValid)
+        // الاختيار بالأدلة: لمسات + استعادات + جودة إغلاق الدفاعات + ضعف CSI
+        float bScore = -1e10
+        float cScore = -1e10
+        float bestBase = na
+        float bestCap = na
+        int bestBaseBorn = na
+        int bestCapBorn = na
+        int bestBTests = 0
+        int bestCtests = 0
+        int bestReclaims = 0
+        float bestBcpos = 0.5
+        int bestCweak = 0
+        int bestCreject = 0
+        int bestCWeakRun = 0
+        float bestCLastClose = na
+        int bestCLast = na
+        if array.size(bPrice) > 0
+            for j = 0 to array.size(bPrice) - 1
+                if array.get(bValid, j)
+                    int tests = array.get(bTest, j)
+                    int rcs = array.get(bReclaim, j)
+                    float lv = array.get(bPrice, j)
+                    int bn = array.get(bBorn, j)
+                    if tests >= baseTestsNeeded and close > lv and bar_index - bn >= minimumDistinctBars
+                        float score = tests * 2.0 + rcs * 1.5 - (bar_index - bn) / 96.0
+                        if score > bScore
+                            bScore := score
+                            bestBase := lv
+                            bestBaseBorn := bn
+                            bestBTests := tests
+                            bestReclaims := rcs
+                            bestBcpos := array.get(bCpos, j) / tests
+        if array.size(cPrice) > 0
+            for j = 0 to array.size(cPrice) - 1
+                if array.get(cValid, j)
+                    int tests = array.get(cTest, j)
+                    float lv = array.get(cPrice, j)
+                    int bn = array.get(cBorn, j)
+                    if tests >= capTestsNeeded and close <= lv + tolerance and bar_index - bn >= minimumDistinctBars
+                        float score = tests * 2.0 + array.get(cWeak, j) * 1.0 - (bar_index - bn) / 96.0
+                        if score > cScore
+                            cScore := score
+                            bestCap := lv
+                            bestCapBorn := bn
+                            bestCtests := tests
+                            bestCweak := array.get(cWeak, j)
+                            bestCreject := array.get(cReject, j)
+                            bestCWeakRun := array.get(cWeakRun, j)
+                            bestCLastClose := array.get(cLastClose, j)
+                            bestCLast := array.get(cLast, j)
+        // [R-08] تسلسل المستويات المؤهلة: HIGHER_BASE يغذي F3، وLOWER_CEILING
+        // يُسجَّل للعرض/التدقيق (معناه الاتجاهي لجانب LONG مختلط فلا يدخل الدرجة).
+        if not na(bestBase) and (na(lastBaseBorn) or bestBaseBorn != lastBaseBorn)
+            prevBaseLvl := lastBaseLvl
+            lastBaseLvl := bestBase
+            lastBaseBorn := bestBaseBorn
+        if not na(bestCap) and (na(lastCapBorn) or bestCapBorn != lastCapBorn)
+            prevCapLvl := lastCapLvl
+            lastCapLvl := bestCap
+            lastCapBorn := bestCapBorn
+        bool higherBaseEv = not na(prevBaseLvl) and not na(bestBase) and not na(medTR) and bestBase >= prevBaseLvl + medTR * 0.25
+        bool lowerCapEv  = not na(prevCapLvl) and not na(bestCap) and not na(medTR) and bestCap <= prevCapLvl - medTR * 0.25
+        lowerCapEvG := lowerCapEv
+        lastQualifiedBase := bestBase
+        lastQualifiedCap := bestCap
+        lastQualifiedBaseTests := bestBTests
+        lastQualifiedCapTests := bestCtests
+        lastQualifiedReclaims := bestReclaims
+        lastQualifiedBaseCpos := bestBcpos
+        lastCapWeak := bestCweak
+        lastCapReject := bestCreject
+        lastCsiV := f_csiVerdict(bestCtests, bestCweak, bestCreject, bestCWeakRun)
+        // (ج) البصمة المشتركة المطبعة — من 10 بتطبيع الأوزان الفعالة [R-06]
+        bool nearCeil = not na(bestCap) and close >= bestCap - medTR * nearTR and close <= bestCap + medTR * 0.2
+        bool baseDefended = not na(bestBase) and bestBTests >= baseTestsNeeded and bestBcpos >= cposMin
+        bool baseRetained = baseDefended and bestReclaims >= 1
+        bool f3Ret = baseRetained or (baseDefended and higherBaseEv)
+        bool csiWeakNow = lastCsiV == 2
+        float wSumL = 0.0
+        float wHitL = 0.0
+        if wF1 > 0
+            wSumL += wF1
+            if f1Recent
+                wHitL += wF1
+        if wF2 > 0
+            wSumL += wF2
+            if f2UpProbes
+                wHitL += wF2
+        if wF3 > 0
+            wSumL += wF3
+            if f3Ret
+                wHitL += wF3
+        if wF4 > 0
+            wSumL += wF4
+            if csiWeakNow
+                wHitL += wF4
+        if oiObserved and wF5 > 0
+            wSumL += wF5
+            if oiLongCoherent
+                wHitL += wF5
+        if wF6 > 0
+            wSumL += wF6
+            if nearCeil
+                wHitL += wF6
+        float fpScore = wSumL > 0 ? wHitL / wSumL * 10.0 : 0.0
+        lastScore := fpScore
+        // البوابة الهندسية والاستقلالية بعد الفشل/الكسر
+        bool priceGeometry = not na(bestBase) and not na(bestCap) and bestCap > bestBase + medTR * 1.25 and bestCap < bestBase + medTR * 18
+        bool structuralOK = priceGeometry and close > bestBase + medTR * 0.20
+        bool freshAfterFailure = na(failureAt) or (not na(bestBaseBorn) and bestBaseBorn > failureAt + afterFailureBars and math.abs(bestBase - nz(frozenBase, bestBase - medTR)) > medTR * 0.4)
+        bool postBreakBase = stage == 6 and not na(firstBreakBar) and not na(bestBaseBorn) and bestBaseBorn > firstBreakBar and not na(frozenBase) and bestBase > frozenBase + medTR * rearmDistanceTR
+        bool postBreakCeiling = stage == 6 and not na(firstBreakBar) and not na(bestCapBorn) and bestCapBorn > firstBreakBar and not na(frozenCeiling) and bestCap > frozenCeiling + medTR * rearmDistanceTR
+        bool independentPostBreakZone = postBreakBase and postBreakCeiling and priceGeometry and structuralOK
+        // [R-19] الحجب يتطلب هبوطًا مؤكدًا من السياقين معًا — الغياب ليس دليلًا
+        bool mtfAgainstLong = useMTFFilter and tf4down and tf1down
+        // [R-01, R-02] الترقية: السقف المرفوض تناقض بنيوي صريح يمنع ARMED
+        bool canPromote = complete and structuralOK and f2UpProbes and f3Ret and fpScore >= armThreshold and lastCsiV != -1 and not oiLongContradiction and not mtfAgainstLong and (stage != 6 or independentPostBreakZone)
+        if stage == 9 and not isGap and not na(lastGapBar) and bar_index - lastGapBar >= 24
+            stage := 0
+            lastReason := "GAP_RECOVERED_WAIT_NEW_STRUCTURAL_EVIDENCE"
+        if stage == 7 and not na(frozenBase) and close > frozenBase + medTR * 0.4 and not recoverySent
+            stage := 8
+            recoverySent := true
+            evRecover := true
+            lastReason := "PRICE_RECOVERY_ONLY_OLD_BASE_INVALID"
+        // [R-01] الحالة 6 تدخل مسار الترقية حصريًا عند تحقق المنطقة المستقلة
+        bool candidateStart = stage == 0 or stage == 1 or stage == 2 or stage == 7 or stage == 8 or (stage == 6 and independentPostBreakZone)
+        if candidateStart
+            if stage == 0 or stage == 1 or stage == 2
+                if structuralOK and f2UpProbes and f3Ret and fpScore >= buildThreshold
+                    stage := 2
+                    lastReason := "FINGERPRINT_BUILDING"
+                else if structuralOK
+                    stage := 1
+                    lastReason := "STRUCTURE_WATCH"
+            if canPromote and freshAfterFailure
+                episode += 1
+                stage := 3
+                frozenBase := bestBase
+                frozenCeiling := bestCap
+                frozenCsiV := f_csiVerdict(bestCtests, bestCweak, bestCreject, bestCWeakRun)
+                fCapTests := bestCtests
+                fCapWeak := bestCweak
+                fCapReject := bestCreject
+                fCapWeakRun := bestCWeakRun
+                fCapLast := nz(bestCLast, bar_index)
+                fCapPrevClose := bestCLastClose
+                preEpochClose := not na(oldestUpOff) ? close[oldestUpOff + 1] : close[1]
+                epochLow := not na(upEpochLow) ? upEpochLow : prior12Low
+                armedAt := time_close
+                firstBreakAt := na
+                firstBreakBar := na
+                belowCount := 0
+                acceptCount := 0
+                breakRejects := 0
+                nearSent := false
+                firstSent := false
+                recoverySent := false
+                lastEpisodeBaseBorn := bestBaseBorn
+                lastReason := "ARMED_FINGERPRINT_COMPLETE"
+                evArmed := true
+        // (هـ) [R-15] انتقالات تراجع صريحة — لا تبقى اللوحة على بناء قديم
+        if stage == 2 and not evArmed and not (structuralOK and f2UpProbes and f3Ret and fpScore >= buildThreshold)
+            stage := structuralOK ? 1 : 0
+            lastReason := structuralOK ? "FINGERPRINT_BUILD_STALLED" : "STRUCTURE_LOST_BACK_TO_OBSERVATION"
+        else if stage == 1 and not evArmed and not structuralOK
+            stage := 0
+            lastReason := "STRUCTURE_LOST_BACK_TO_OBSERVATION"
+        // (و) مراقبة الحلقة المفعلة — الأسعار مجمدة، الأدلة حية [R-04]
+        bool hasFrozen = not na(frozenBase) and not na(frozenCeiling)
+        if hasFrozen and stage >= 3 and stage <= 6 and not evArmed
+            belowCount := close < frozenBase - medTR * 0.2 ? belowCount + 1 : 0
+            bool deepLoss = close < frozenBase - medTR * 2
+            if deepLoss or belowCount >= 2
+                stage := 7
+                failureAt := bar_index
+                evFail := true
+                lastReason := deepLoss ? "DEEP_CLOSED_BASE_LOSS" : "REPEATED_CLOSED_BASE_LOSS"
+            else
+                bool responseOK = close >= preEpochClose - medTR * 0.20 and close > epochLow + medTR * 0.30 and close > frozenBase and closePos >= 0.55
+                // [R-02, R-04] سياسة السقف بالحكم الجاري CSI_CURRENT
+                bool ceilingWeakOrIntact = csiCurV == 2 or csiCurV == 1
+                bool nearNow = close >= frozenCeiling - medTR * nearTR and close <= frozenCeiling + medTR * 0.2
+                // [R-16] الاختراق المقبول يُقيَّم أولًا — أولوية IGNITION على NEAR
+                bool acceptedBreak = close > frozenCeiling + medTR * 0.15 and closePos >= 0.60 and rv >= volPulseMult and not oiLongContradiction and responseOK
+                // [R-02] اختراق قوي رغم سقف متصلب/مرفوض = تحول أدلة جديد بشرط أقوى
+                bool regimeShiftBreak = not ceilingWeakOrIntact and close > frozenCeiling + medTR * 0.50 and closePos >= 0.65 and rv >= volPulseMult * 1.5 and not oiLongContradiction and responseOK
+                if (stage == 3 or stage == 4) and not firstSent and acceptedBreak and ceilingWeakOrIntact
+                    stage := 5
+                    firstSent := true
+                    firstBreakAt := time_close
+                    firstBreakBar := bar_index
+                    acceptCount := 0
+                    evIgn := true
+                    lastReason := "IGNITION_CLOSED_BREAK"
+                else if (stage == 3 or stage == 4) and not firstSent and regimeShiftBreak
+                    stage := 5
+                    firstSent := true
+                    firstBreakAt := time_close
+                    firstBreakBar := bar_index
+                    acceptCount := 0
+                    evIgn := true
+                    lastReason := "IGNITION_NEW_EVIDENCE_REGIME_SHIFT"
+                else if stage == 3 and nearNow and ceilingWeakOrIntact and upCloseP >= 1 and responseOK and not oiLongContradiction and not nearSent
+                    stage := 4
+                    nearSent := true
+                    evNear := true
+                    lastReason := csiCurV == 2 ? "NEAR_WEAKENED_CEILING_RENEWAL" : "NEAR_INTACT_CEILING_RENEWAL"
+                else if stage == 5
+                    // [R-03] قبول حقيقي بإغلاقات مؤكدة أو فشل اختراق مع تصنيف
+                    if close >= frozenCeiling + medTR * 0.10
+                        acceptCount += 1
+                    else
+                        acceptCount := 0
+                    if acceptCount >= acceptCloses
+                        stage := 6
+                        lastReason := "ACCEPTANCE_CONFIRMED_CLOSES_ABOVE"
+                    else if close < frozenCeiling - medTR * 0.20
+                        breakRejects += 1
+                        bool baseStillHolds = close > frozenBase - medTR * 0.2
+                        if not baseStillHolds
+                            stage := 7
+                            failureAt := bar_index
+                            evFail := true
+                            lastReason := "BREAKOUT_REJECTED_BASE_BROKEN"
+                        else if breakRejects >= breakRejectMax
+                            stage := 0
+                            firstSent := false
+                            nearSent := false
+                            belowCount := 0
+                            acceptCount := 0
+                            lastReason := "EPISODE_EXHAUSTED_BREAKOUT_REJECTS"
+                        else
+                            stage := 3
+                            firstSent := false
+                            evRej := true
+                            lastReason := "BREAKOUT_REJECTED_BASE_INTACT_REARM"
+                else if stage == 6
+                    if close < frozenCeiling - medTR * 0.20 and close > frozenBase + medTR * 0.20
+                        stage := 3
+                        firstSent := false
+                        lastReason := "POST_ACCEPTANCE_FALLBACK_REARM"
+                    else
+                        lastReason := not oiLongCoherent and oiObserved ? "OI_CONTRADICTION_HALT_NEW_PROMOTION" : "POST_TRIGGER_STRUCTURE_MONITOR"
+        // (ز) [R-10] غياب OI يوقف الترقيات فقط — ويعلن نفسه في السبب
+        if useOI and not oiAligned and stage <= 2 and not evArmed and not evNear and not evIgn and not evFail and not evRecover and not evRej
+            lastReason := "OI_UNAVAILABLE_PROMOTIONS_PAUSED"
+
+// ── 13 | محرك SHORT المناظر — حالة مستقلة تمامًا ──────────────────────────
+float recentHigh = ta.highest(high, right + 1)
+var array<float> sfPrice     = array.new_float()
+var array<int>   sfBorn      = array.new_int()
+var array<int>   sfTest      = array.new_int()
+var array<float> sfLastClose = array.new_float()
+var array<int>   sfWeak      = array.new_int()
+var array<int>   sfWeakRun   = array.new_int()
+var array<int>   sfReject    = array.new_int()
+var array<int>   sfLast      = array.new_int()
+var array<bool>  sfValid     = array.new_bool()
+var array<float> suPrice     = array.new_float()
+var array<int>   suBorn      = array.new_int()
+var array<int>   suTest      = array.new_int()
+var array<int>   suReclaim   = array.new_int()
+var array<float> suCpos      = array.new_float()
+var array<int>   suLast      = array.new_int()
+var array<bool>  suValid     = array.new_bool()
+
+var int    sEpisode              = 0
+var int    sStage                = 0
+var int    sArmedAt              = na
+var int    sFirstBreakAt         = na
+var int    sFirstBreakBar        = na
+var int    sFailureAt            = na
+var float  sFrozenFloor          = na
+var float  sFrozenCeil           = na
+var int    sFrozenCsiV           = 1
+var float  sPreEpochClose        = na
+var float  sEpochHigh            = na
+var int    sAboveCount           = 0
+var int    sAcceptCount          = 0
+var int    sBreakRejects         = 0
+var bool   sNearSent             = false
+var bool   sFirstSent            = false
+var bool   sRecoverySent         = false
+var string sLastReason           = "INITIAL_OBSERVATION"
+var int    sLastEpisodeCeilBorn  = na
+var float  lastQFloor            = na
+var float  lastQCeilS            = na
+var int    lastQFloorTests       = 0
+var int    lastQCeilSTests       = 0
+var int    lastQCeilSReclaims    = 0
+var float  lastQCeilSCpos        = 0.5
+var int    sLastCsiV             = 1
+var int    sCsiCurV              = 1
+var int    sLastFloorWeak        = 0
+var int    sLastFloorReject      = 0
+var float  sLastScore            = 0.0
+var int    sLastProbes           = 0
+// [R-04] عدادات CSI الجاري على الأرضية المجمدة (CSI_CURRENT)
+var int    sFlrTests     = 0
+var int    sFlrWeak      = 0
+var int    sFlrReject    = 0
+var int    sFlrWeakRun   = 0
+var int    sFlrLast      = na
+var float  sFlrPrevClose = na
+// [R-08] تسلسل الأسقف المؤهلة المناظرة (LOWER_CEILING يغذي F3 في SHORT)
+var float  sLastCeilLvl  = na
+var int    sLastCeilBorn = na
+var float  sPrevCeilLvl  = na
+
+bool evSArmed        = false
+bool evSNear         = false
+bool evSIgn          = false
+bool evSFail         = false
+bool evSRecover      = false
+bool evSRej          = false
+bool sCsiTestEvent   = false
+bool sCsiWeakEvent   = false
+bool sCsiRejectEvent = false
+
+if enableShort and barstate.isconfirmed and chartOK and inAnalysisWindow
+    sLastProbes := dnProbes
+    if isGap
+        array.clear(sfPrice)
+        array.clear(sfBorn)
+        array.clear(sfTest)
+        array.clear(sfLastClose)
+        array.clear(sfWeak)
+        array.clear(sfWeakRun)
+        array.clear(sfReject)
+        array.clear(sfLast)
+        array.clear(sfValid)
+        array.clear(suPrice)
+        array.clear(suBorn)
+        array.clear(suTest)
+        array.clear(suReclaim)
+        array.clear(suCpos)
+        array.clear(suLast)
+        array.clear(suValid)
+        sStage := 9
+        sFrozenFloor := na
+        sFrozenCeil := na
+        sArmedAt := na
+        sFirstBreakAt := na
+        sFirstBreakBar := na
+        sAboveCount := 0
+        sAcceptCount := 0
+        sBreakRejects := 0
+    else
+        // (أ) [R-04] CSI الجاري على الأرضية المجمدة — طوال الحلقة
+        if not na(sFrozenFloor) and sStage >= 3 and sStage <= 6 and bar_index - sFlrLast >= minimumDistinctBars and low <= sFrozenFloor + tolerance and close >= sFrozenFloor - tolerance * 0.25
+            if not na(sFlrPrevClose) and close < sFlrPrevClose - weakTestAtr * atr
+                sFlrWeak += 1
+                sFlrWeakRun += 1
+                sCsiWeakEvent := true
+            else
+                sFlrWeakRun := 0
+            if close > sFrozenFloor + rejectAtr * atr and closePos > 1.0 - rejectCpos
+                sFlrReject += 1
+                sCsiRejectEvent := true
+            sFlrTests += 1
+            sFlrPrevClose := close
+            sFlrLast := bar_index
+            sCsiTestEvent := true
+        sCsiCurV := f_csiVerdict(sFlrTests, sFlrWeak, sFlrReject, sFlrWeakRun)
+        // (ب) خط المرشحين — يعمل دائمًا [R-10, R-13]
+        if array.size(suPrice) > 0
+            for j = 0 to array.size(suPrice) - 1
+                if array.get(suValid, j)
+                    float lv = array.get(suPrice, j)
+                    int age = bar_index - array.get(suBorn, j)
+                    if age > candidateAge or close > lv + tolerance * 0.8
+                        array.set(suValid, j, false)
+                    else if bar_index - array.get(suLast, j) >= minimumDistinctBars and high >= lv - tolerance and close <= lv - medTR * 0.12
+                        array.set(suTest, j, array.get(suTest, j) + 1)
+                        array.set(suCpos, j, array.get(suCpos, j) + closePos)
+                        if high >= lv - tolerance * 0.4 and close < lv - medTR * 0.25
+                            array.set(suReclaim, j, array.get(suReclaim, j) + 1)
+                        array.set(suLast, j, bar_index)
+        if array.size(sfPrice) > 0
+            for j = 0 to array.size(sfPrice) - 1
+                if array.get(sfValid, j)
+                    float lv = array.get(sfPrice, j)
+                    int age = bar_index - array.get(sfBorn, j)
+                    if age > candidateAge or close < lv - tolerance * 0.75
+                        array.set(sfValid, j, false)
+                    else if bar_index - array.get(sfLast, j) >= minimumDistinctBars and low <= lv + tolerance and close >= lv - tolerance * 0.25
+                        float sPrevTC = array.get(sfLastClose, j)
+                        if not na(sPrevTC) and close < sPrevTC - weakTestAtr * atr
+                            array.set(sfWeak, j, array.get(sfWeak, j) + 1)
+                            array.set(sfWeakRun, j, array.get(sfWeakRun, j) + 1)
+                            sCsiWeakEvent := true
+                        else
+                            array.set(sfWeakRun, j, 0)
+                        if close > lv + rejectAtr * atr and closePos > 1.0 - rejectCpos
+                            array.set(sfReject, j, array.get(sfReject, j) + 1)
+                            sCsiRejectEvent := true
+                        array.set(sfTest, j, array.get(sfTest, j) + 1)
+                        array.set(sfLastClose, j, close)
+                        array.set(sfLast, j, bar_index)
+                        sCsiTestEvent := true
+        if not na(pivotHi) and not na(recentHigh) and recentHigh <= pivotHi + tolerance
+            if not f_zoneMerge(suPrice, suValid, pivotHi, tolerance)
+                array.push(suPrice, pivotHi)
+                array.push(suBorn, bar_index)
+                array.push(suTest, 1)
+                array.push(suReclaim, 0)
+                array.push(suCpos, closePos[right])
+                array.push(suLast, bar_index)
+                array.push(suValid, true)
+        if not na(pivotLo)
+            if not f_zoneMerge(sfPrice, sfValid, pivotLo, tolerance)
+                array.push(sfPrice, pivotLo)
+                array.push(sfBorn, bar_index)
+                array.push(sfTest, 1)
+                array.push(sfLastClose, close[right])
+                array.push(sfWeak, 0)
+                array.push(sfWeakRun, 0)
+                array.push(sfReject, 0)
+                array.push(sfLast, bar_index)
+                array.push(sfValid, true)
+        if array.size(suPrice) > 36
+            array.shift(suPrice)
+            array.shift(suBorn)
+            array.shift(suTest)
+            array.shift(suReclaim)
+            array.shift(suCpos)
+            array.shift(suLast)
+            array.shift(suValid)
+        if array.size(sfPrice) > 36
+            array.shift(sfPrice)
+            array.shift(sfBorn)
+            array.shift(sfTest)
+            array.shift(sfLastClose)
+            array.shift(sfWeak)
+            array.shift(sfWeakRun)
+            array.shift(sfReject)
+            array.shift(sfLast)
+            array.shift(sfValid)
+        float suScore = -1e10
+        float sfScoreSel = -1e10
+        float sBestCeil = na
+        float sBestFloor = na
+        int sBestCeilBorn = na
+        int sBestFloorBorn = na
+        int sCeilTests = 0
+        int sFloorTests = 0
+        int sCeilReclaims = 0
+        float sCeilCpos = 0.5
+        int sFloorWeak = 0
+        int sFloorReject = 0
+        int sFloorWeakRun = 0
+        float sFloorLastClose = na
+        int sFloorLast = na
+        if array.size(suPrice) > 0
+            for j = 0 to array.size(suPrice) - 1
+                if array.get(suValid, j)
+                    int tests = array.get(suTest, j)
+                    int rcs = array.get(suReclaim, j)
+                    float lv = array.get(suPrice, j)
+                    int bn = array.get(suBorn, j)
+                    if tests >= baseTestsNeeded and close < lv and bar_index - bn >= minimumDistinctBars
+                        float score = tests * 2.0 + rcs * 1.5 - (bar_index - bn) / 96.0
+                        if score > suScore
+                            suScore := score
+                            sBestCeil := lv
+                            sBestCeilBorn := bn
+                            sCeilTests := tests
+                            sCeilReclaims := rcs
+                            sCeilCpos := array.get(suCpos, j) / tests
+        if array.size(sfPrice) > 0
+            for j = 0 to array.size(sfPrice) - 1
+                if array.get(sfValid, j)
+                    int tests = array.get(sfTest, j)
+                    float lv = array.get(sfPrice, j)
+                    int bn = array.get(sfBorn, j)
+                    if tests >= capTestsNeeded and close >= lv - tolerance and bar_index - bn >= minimumDistinctBars
+                        float score = tests * 2.0 + array.get(sfWeak, j) * 1.0 - (bar_index - bn) / 96.0
+                        if score > sfScoreSel
+                            sfScoreSel := score
+                            sBestFloor := lv
+                            sBestFloorBorn := bn
+                            sFloorTests := tests
+                            sFloorWeak := array.get(sfWeak, j)
+                            sFloorReject := array.get(sfReject, j)
+                            sFloorWeakRun := array.get(sfWeakRun, j)
+                            sFloorLastClose := array.get(sfLastClose, j)
+                            sFloorLast := array.get(sfLast, j)
+        // [R-08] تسلسل الأسقف المؤهلة: LOWER_CEILING يغذي F3 في SHORT
+        if not na(sBestCeil) and (na(sLastCeilBorn) or sBestCeilBorn != sLastCeilBorn)
+            sPrevCeilLvl := sLastCeilLvl
+            sLastCeilLvl := sBestCeil
+            sLastCeilBorn := sBestCeilBorn
+        bool lowerCeilEv = not na(sPrevCeilLvl) and not na(sBestCeil) and not na(medTR) and sBestCeil <= sPrevCeilLvl - medTR * 0.25
+        lastQCeilS := sBestCeil
+        lastQFloor := sBestFloor
+        lastQCeilSTests := sCeilTests
+        lastQFloorTests := sFloorTests
+        lastQCeilSReclaims := sCeilReclaims
+        lastQCeilSCpos := sCeilCpos
+        sLastFloorWeak := sFloorWeak
+        sLastFloorReject := sFloorReject
+        sLastCsiV := f_csiVerdict(sFloorTests, sFloorWeak, sFloorReject, sFloorWeakRun)
+        // بصمة الهبوط المشتركة المطبعة [R-06]
+        bool sNearFloor = not na(sBestFloor) and close <= sBestFloor + medTR * nearTR and close >= sBestFloor - medTR * 0.2
+        bool sCeilDefended = not na(sBestCeil) and sCeilTests >= baseTestsNeeded and sCeilCpos <= 1.0 - cposMin
+        bool sCeilRetained = sCeilDefended and sCeilReclaims >= 1
+        bool sF3Defend = sCeilRetained or (sCeilDefended and lowerCeilEv)
+        bool sCsiWeakNow = sLastCsiV == 2
+        float wSumS = 0.0
+        float wHitS = 0.0
+        if wF1 > 0
+            wSumS += wF1
+            if f1Recent
+                wHitS += wF1
+        if wF2 > 0
+            wSumS += wF2
+            if f2DnProbes
+                wHitS += wF2
+        if wF3 > 0
+            wSumS += wF3
+            if sF3Defend
+                wHitS += wF3
+        if wF4 > 0
+            wSumS += wF4
+            if sCsiWeakNow
+                wHitS += wF4
+        if oiObserved and wF5 > 0
+            wSumS += wF5
+            if oiShortCoherent
+                wHitS += wF5
+        if wF6 > 0
+            wSumS += wF6
+            if sNearFloor
+                wHitS += wF6
+        float sFpScore = wSumS > 0 ? wHitS / wSumS * 10.0 : 0.0
+        sLastScore := sFpScore
+        bool sPriceGeometry = not na(sBestCeil) and not na(sBestFloor) and sBestCeil > sBestFloor + medTR * 1.25 and sBestCeil < sBestFloor + medTR * 18
+        bool sStructuralOK = sPriceGeometry and close < sBestCeil - medTR * 0.20
+        bool sFreshAfterFailure = na(sFailureAt) or (not na(sBestCeilBorn) and sBestCeilBorn > sFailureAt + afterFailureBars and math.abs(sBestCeil - nz(sFrozenCeil, sBestCeil + medTR)) > medTR * 0.4)
+        bool sPostBreakCeil = sStage == 6 and not na(sFirstBreakBar) and not na(sBestCeilBorn) and sBestCeilBorn > sFirstBreakBar and not na(sFrozenCeil) and sBestCeil < sFrozenCeil - medTR * rearmDistanceTR
+        bool sPostBreakFloor = sStage == 6 and not na(sFirstBreakBar) and not na(sBestFloorBorn) and sBestFloorBorn > sFirstBreakBar and not na(sFrozenFloor) and sBestFloor < sFrozenFloor - medTR * rearmDistanceTR
+        bool sIndependentPostBreak = sPostBreakCeil and sPostBreakFloor and sPriceGeometry and sStructuralOK
+        bool mtfAgainstShort = useMTFFilter and tf4up and tf1up
+        bool sCanPromote = complete and sStructuralOK and f2DnProbes and sF3Defend and sFpScore >= armThreshold and sLastCsiV != -1 and not oiShortContradiction and not mtfAgainstShort and (sStage != 6 or sIndependentPostBreak)
+        if sStage == 9 and not isGap and not na(lastGapBar) and bar_index - lastGapBar >= 24
+            sStage := 0
+            sLastReason := "S_GAP_RECOVERED_WAIT_NEW_STRUCTURAL_EVIDENCE"
+        if sStage == 7 and not na(sFrozenCeil) and close < sFrozenCeil - medTR * 0.4 and not sRecoverySent
+            sStage := 8
+            sRecoverySent := true
+            evSRecover := true
+            sLastReason := "PRICE_RECOVERY_ONLY_OLD_CEILING_INVALID"
+        // [R-01] الحالة 6 تدخل مسار الترقية حصريًا عند تحقق المنطقة المستقلة
+        bool sCandidateStart = sStage == 0 or sStage == 1 or sStage == 2 or sStage == 7 or sStage == 8 or (sStage == 6 and sIndependentPostBreak)
+        if sCandidateStart
+            if sStage == 0 or sStage == 1 or sStage == 2
+                if sStructuralOK and f2DnProbes and sF3Defend and sFpScore >= buildThreshold
+                    sStage := 2
+                    sLastReason := "S_FINGERPRINT_BUILDING"
+                else if sStructuralOK
+                    sStage := 1
+                    sLastReason := "S_STRUCTURE_WATCH"
+            if sCanPromote and sFreshAfterFailure
+                sEpisode += 1
+                sStage := 3
+                sFrozenCeil := sBestCeil
+                sFrozenFloor := sBestFloor
+                sFrozenCsiV := f_csiVerdict(sFloorTests, sFloorWeak, sFloorReject, sFloorWeakRun)
+                sFlrTests := sFloorTests
+                sFlrWeak := sFloorWeak
+                sFlrReject := sFloorReject
+                sFlrWeakRun := sFloorWeakRun
+                sFlrLast := nz(sFloorLast, bar_index)
+                sFlrPrevClose := sFloorLastClose
+                sPreEpochClose := not na(oldestDnOff) ? close[oldestDnOff + 1] : close[1]
+                sEpochHigh := not na(dnEpochHigh) ? dnEpochHigh : prior12High
+                sArmedAt := time_close
+                sFirstBreakAt := na
+                sFirstBreakBar := na
+                sAboveCount := 0
+                sAcceptCount := 0
+                sBreakRejects := 0
+                sNearSent := false
+                sFirstSent := false
+                sRecoverySent := false
+                sLastEpisodeCeilBorn := sBestCeilBorn
+                sLastReason := "S_ARMED_FINGERPRINT_COMPLETE"
+                evSArmed := true
+        // [R-15] تراجعات صريحة
+        if sStage == 2 and not evSArmed and not (sStructuralOK and f2DnProbes and sF3Defend and sFpScore >= buildThreshold)
+            sStage := sStructuralOK ? 1 : 0
+            sLastReason := sStructuralOK ? "S_FINGERPRINT_BUILD_STALLED" : "S_STRUCTURE_LOST_BACK_TO_OBSERVATION"
+        else if sStage == 1 and not evSArmed and not sStructuralOK
+            sStage := 0
+            sLastReason := "S_STRUCTURE_LOST_BACK_TO_OBSERVATION"
+        // مراقبة الحلقة المفعلة — الأسعار مجمدة، الأدلة حية [R-04]
+        bool sHasFrozen = not na(sFrozenFloor) and not na(sFrozenCeil)
+        if sHasFrozen and sStage >= 3 and sStage <= 6 and not evSArmed
+            sAboveCount := close > sFrozenCeil + medTR * 0.2 ? sAboveCount + 1 : 0
+            bool deepSqueeze = close > sFrozenCeil + medTR * 2
+            if deepSqueeze or sAboveCount >= 2
+                sStage := 7
+                sFailureAt := bar_index
+                evSFail := true
+                sLastReason := deepSqueeze ? "DEEP_CLOSED_CEILING_LOSS_SQUEEZE" : "REPEATED_CLOSED_CEILING_LOSS_SQUEEZE"
+            else
+                bool sResponseOK = close <= sPreEpochClose + medTR * 0.20 and close < sEpochHigh - medTR * 0.30 and close < sFrozenCeil and closePos <= 0.45
+                bool sFloorWeakOrIntact = sCsiCurV == 2 or sCsiCurV == 1
+                bool sNearNow = close <= sFrozenFloor + medTR * nearTR and close >= sFrozenFloor - medTR * 0.2
+                // [R-16] الانهيار المقبول يُقيَّم أولًا
+                bool sAcceptedBreakdown = close < sFrozenFloor - medTR * 0.15 and closePos <= 0.40 and rv >= volPulseMult and not oiShortContradiction and sResponseOK
+                bool sRegimeShiftBreakdown = not sFloorWeakOrIntact and close < sFrozenFloor - medTR * 0.50 and closePos <= 0.35 and rv >= volPulseMult * 1.5 and not oiShortContradiction and sResponseOK
+                if (sStage == 3 or sStage == 4) and not sFirstSent and sAcceptedBreakdown and sFloorWeakOrIntact
+                    sStage := 5
+                    sFirstSent := true
+                    sFirstBreakAt := time_close
+                    sFirstBreakBar := bar_index
+                    sAcceptCount := 0
+                    evSIgn := true
+                    sLastReason := "S_IGNITION_CLOSED_BREAKDOWN"
+                else if (sStage == 3 or sStage == 4) and not sFirstSent and sRegimeShiftBreakdown
+                    sStage := 5
+                    sFirstSent := true
+                    sFirstBreakAt := time_close
+                    sFirstBreakBar := bar_index
+                    sAcceptCount := 0
+                    evSIgn := true
+                    sLastReason := "S_IGNITION_NEW_EVIDENCE_REGIME_SHIFT"
+                else if sStage == 3 and sNearNow and sFloorWeakOrIntact and dnCloseP >= 1 and sResponseOK and not oiShortContradiction and not sNearSent
+                    sStage := 4
+                    sNearSent := true
+                    evSNear := true
+                    sLastReason := sCsiCurV == 2 ? "S_NEAR_WEAKENED_FLOOR_RENEWAL" : "S_NEAR_INTACT_FLOOR_RENEWAL"
+                else if sStage == 5
+                    // [R-03] قبول حقيقي أو فشل انهيار
+                    if close <= sFrozenFloor - medTR * 0.10
+                        sAcceptCount += 1
+                    else
+                        sAcceptCount := 0
+                    if sAcceptCount >= acceptCloses
+                        sStage := 6
+                        sLastReason := "S_ACCEPTANCE_CONFIRMED_CLOSES_BELOW"
+                    else if close > sFrozenFloor + medTR * 0.20
+                        sBreakRejects += 1
+                        bool ceilStillHolds = close < sFrozenCeil + medTR * 0.2
+                        if not ceilStillHolds
+                            sStage := 7
+                            sFailureAt := bar_index
+                            evSFail := true
+                            sLastReason := "S_BREAKDOWN_REJECTED_CEILING_BROKEN"
+                        else if sBreakRejects >= breakRejectMax
+                            sStage := 0
+                            sFirstSent := false
+                            sNearSent := false
+                            sAboveCount := 0
+                            sAcceptCount := 0
+                            sLastReason := "S_EPISODE_EXHAUSTED_BREAKDOWN_REJECTS"
+                        else
+                            sStage := 3
+                            sFirstSent := false
+                            evSRej := true
+                            sLastReason := "S_BREAKDOWN_REJECTED_CEILING_INTACT_REARM"
+                else if sStage == 6
+                    if close > sFrozenFloor + medTR * 0.20 and close < sFrozenCeil - medTR * 0.20
+                        sStage := 3
+                        sFirstSent := false
+                        sLastReason := "S_POST_ACCEPTANCE_FALLBACK_REARM"
+                    else
+                        sLastReason := not oiShortCoherent and oiObserved ? "S_OI_CONTRADICTION_HALT_NEW_PROMOTION" : "S_POST_TRIGGER_STRUCTURE_MONITOR"
+        // [R-10] غياب OI يوقف الترقيات فقط
+        if useOI and not oiAligned and sStage <= 2 and not evSArmed and not evSNear and not evSIgn and not evSFail and not evSRecover and not evSRej
+            sLastReason := "S_OI_UNAVAILABLE_PROMOTIONS_PAUSED"
+
+// ── 14 | محركا الخطة LONG وSHORT [R-17, R-18] ────────────────────────────
+// سجل نتائج الخطة منفصل تمامًا عن محرك اكتشاف البنية. NO_CHASE بوابة فعلية:
+// تمنع تفعيل الخطة عند الامتداد المفرط أو الوقف البعيد، ويسجل السبب، ويستمر
+// التحليل البنيوي بغض النظر عن قرار الخطة.
+var int    planState = 0
+var float  planEntry = na
+var float  planStop  = na
+var float  planT1    = na
+var float  planT2    = na
+var int    planBorn  = na
+var string planSkip  = "—"
+var int    planSState = 0
+var float  planSEntry = na
+var float  planSStop  = na
+var float  planST1    = na
+var float  planST2    = na
+var int    planSBorn  = na
+var string planSSkip  = "—"
+
+if barstate.isconfirmed and evIgn and enablePlan and not na(frozenBase) and not na(atr)
+    float pStopL = frozenBase - planStopAtr * atr
+    bool extOkL = na(lastClosedPrice) or lastClosedPrice / frozenBase - 1 <= chaseMaxExt
+    bool stopOkL = close - pStopL <= chaseStopAtr * atr
+    if extOkL and stopOkL
+        planEntry := close
+        planStop := pStopL
+        float planR = close - pStopL
+        planT1 := close + planT1R * planR
+        planT2 := close + planT2R * planR
+        planBorn := bar_index
+        planState := 1
+        planSkip := "—"
+    else
+        planSkip := not extOkL ? "NO_CHASE_EXTENSION" : "STOP_TOO_FAR"
+
+if barstate.isconfirmed and planState == 1
+    if close <= planStop
+        planState := 3
+    else if close >= planT2
+        planState := 5
+    else if close >= planT1
+        planState := 2
+    else if not na(planBorn) and bar_index - planBorn > planMaxHold
+        planState := 4
+else if barstate.isconfirmed and planState == 2
+    if close <= planStop
+        planState := 3
+    else if close >= planT2
+        planState := 5
+    else if not na(planBorn) and bar_index - planBorn > planMaxHold
+        planState := 4
+// [R-17] الإبطال البنيوي ينهي الخطة النشطة
+if barstate.isconfirmed and (planState == 1 or planState == 2) and evFail
+    planState := 6
+
+if barstate.isconfirmed and evSIgn and enablePlan and not na(sFrozenCeil) and not na(atr)
+    float pStopS = sFrozenCeil + planStopAtr * atr
+    bool extOkS = na(lastClosedPrice) or 1 - lastClosedPrice / sFrozenCeil <= chaseMaxExt
+    bool stopOkS = pStopS - close <= chaseStopAtr * atr
+    if extOkS and stopOkS
+        planSEntry := close
+        planSStop := pStopS
+        float planRS = pStopS - close
+        planST1 := close - planT1R * planRS
+        planST2 := close - planT2R * planRS
+        planSBorn := bar_index
+        planSState := 1
+        planSSkip := "—"
+    else
+        planSSkip := not extOkS ? "NO_CHASE_EXTENSION" : "STOP_TOO_FAR"
+
+if barstate.isconfirmed and planSState == 1
+    if close >= planSStop
+        planSState := 3
+    else if close <= planST2
+        planSState := 5
+    else if close <= planST1
+        planSState := 2
+    else if not na(planSBorn) and bar_index - planSBorn > planMaxHold
+        planSState := 4
+else if barstate.isconfirmed and planSState == 2
+    if close >= planSStop
+        planSState := 3
+    else if close <= planST2
+        planSState := 5
+    else if not na(planSBorn) and bar_index - planSBorn > planMaxHold
+        planSState := 4
+if barstate.isconfirmed and (planSState == 1 or planSState == 2) and evSFail
+    planSState := 6
+
+// ── 15 | صياغة الحالة للعرض ───────────────────────────────────────────────
+string state = not chartOK ? "CONTEXT_ONLY_SYMBOL_OR_CHART" : isGap ? "SPLIT_UNCERTAIN_DATA_GAP" : (useOI and oiCount < oiStreakNeeded and stage != 7 and stage != 8) ? "OI_DATA_INCOMPLETE" : stage == 0 ? "OBSERVATION" : stage == 1 ? "STRUCTURE_WATCH" : stage == 2 ? "FINGERPRINT_BUILDING" : stage == 3 ? "ARMED_FINGERPRINT" : stage == 4 ? "NEAR_CEILING" : stage == 5 ? "BREAKOUT_CLOSED" : stage == 6 ? "ACCEPTANCE_CONFIRMED" : stage == 7 ? "BASE_INVALIDATED" : stage == 8 ? "PRICE_RECOVERY_ONLY" : "DATA_GAP_REBUILD"
+string sState = not enableShort ? "OFF" : not chartOK ? "CONTEXT_ONLY" : isGap ? "SPLIT_DATA_GAP" : (useOI and oiCount < oiStreakNeeded and sStage != 7 and sStage != 8) ? "OI_DATA_INCOMPLETE" : sStage == 0 ? "OBSERVATION" : sStage == 1 ? "S_STRUCTURE_WATCH" : sStage == 2 ? "S_FINGERPRINT_BUILDING" : sStage == 3 ? "S_ARMED_FINGERPRINT" : sStage == 4 ? "S_NEAR_FLOOR" : sStage == 5 ? "S_BREAKDOWN_CLOSED" : sStage == 6 ? "S_ACCEPTANCE_CONFIRMED" : sStage == 7 ? "CEILING_LOST_SQUEEZE" : sStage == 8 ? "PRICE_RECOVERY_ONLY" : "DATA_GAP_REBUILD"
+bool isExtended = not na(frozenBase) and frozenBase > 0 and not na(lastClosedPrice) and lastClosedPrice / frozenBase - 1 > chaseMaxExt
+
+// ── 16 | الخطوط الهيكلية ─────────────────────────────────────────────────
+bool showCeilLine = chartOK and stage >= 3 and stage <= 6 and not na(frozenCeiling) and not na(lastClosedPrice) and math.abs(lastClosedPrice - frozenCeiling) / lastClosedPrice * 100 <= hideFar
+bool showBaseLine = chartOK and stage >= 3 and stage <= 6 and not na(frozenBase) and not na(lastClosedPrice) and math.abs(lastClosedPrice - frozenBase) / lastClosedPrice * 100 <= hideFar
+plot(showCeilLine ? frozenCeiling : na, title="السقف المجمد (دليل الحلقة)", color=color.new(color.orange, 10), linewidth=2, style=plot.style_linebr)
+plot(showBaseLine ? frozenBase : na, title="القاعدة المحمية (دليل الحلقة)", color=color.new(color.teal, 10), linewidth=2, style=plot.style_linebr)
+bool showSCeilLine = enableShort and chartOK and sStage >= 3 and sStage <= 6 and not na(sFrozenCeil) and not na(lastClosedPrice) and math.abs(lastClosedPrice - sFrozenCeil) / lastClosedPrice * 100 <= hideFar
+bool showSFloorLine = enableShort and chartOK and sStage >= 3 and sStage <= 6 and not na(sFrozenFloor) and not na(lastClosedPrice) and math.abs(lastClosedPrice - sFrozenFloor) / lastClosedPrice * 100 <= hideFar
+plot(showSCeilLine ? sFrozenCeil : na, title="S: السقف المحمي", color=color.new(color.fuchsia, 20), linewidth=2, style=plot.style_linebr)
+plot(showSFloorLine ? sFrozenFloor : na, title="S: الأرضية (هدف الانهيار)", color=color.new(color.red, 20), linewidth=2, style=plot.style_linebr)
+
+// ── 17 | المرشحون المؤهلون (DETAILED / DEBUG) ────────────────────────────
+plot(zonesOn and chartOK ? lastQualifiedBase : na, title="مرشح قاعدة مدافَع عنها", color=color.new(color.teal, 70), style=plot.style_circles)
+plot(zonesOn and chartOK ? lastQualifiedCap : na, title="مرشح سقف مُختبَر", color=color.new(color.orange, 70), style=plot.style_circles)
+plot(zonesOn and enableShort and chartOK ? lastQCeilS : na, title="S: مرشح سقف مدافَع عنه", color=color.new(color.fuchsia, 75), style=plot.style_circles)
+plot(zonesOn and enableShort and chartOK ? lastQFloor : na, title="S: مرشح أرضية مُختبَرة", color=color.new(color.red, 75), style=plot.style_circles)
+
+// ── 18 | خطوط الخطة — LONG وSHORT ────────────────────────────────────────
+bool planShow = enablePlan and planState >= 1 and planState <= 2
+plot(planShow ? planEntry : na, title="خطة: الدخول", color=color.new(color.silver, 30), style=plot.style_linebr)
+plot(planShow ? planStop : na, title="خطة: الوقف", color=color.new(color.red, 25), style=plot.style_linebr)
+plot(planShow ? planT1 : na, title="خطة: الهدف الأول", color=color.new(color.green, 25), style=plot.style_linebr)
+plot(planShow ? planT2 : na, title="خطة: الهدف الثاني", color=color.new(color.teal, 25), style=plot.style_linebr)
+bool planSShow = enablePlan and planSState >= 1 and planSState <= 2
+plot(planSShow ? planSEntry : na, title="خطة S: الدخول", color=color.new(color.silver, 30), style=plot.style_linebr)
+plot(planSShow ? planSStop : na, title="خطة S: الوقف", color=color.new(color.red, 25), style=plot.style_linebr)
+plot(planSShow ? planST1 : na, title="خطة S: الهدف الأول", color=color.new(color.green, 25), style=plot.style_linebr)
+plot(planSShow ? planST2 : na, title="خطة S: الهدف الثاني", color=color.new(color.teal, 25), style=plot.style_linebr)
+
+// ── 19 | أحداث one-shot — الاشتعال يظهر في كل الأنماط ────────────────────
+bool ignShow = chartOK and evIgn
+bool sIgnShow = enableShort and chartOK and evSIgn
+bool evShow = eventsOn and chartOK
+plotshape(ignShow, title="اشتعال مغلق (LONG)", text="IGNITION", style=shape.labelup, location=location.belowbar, color=color.new(color.green, 0), textcolor=color.white, size=size.tiny)
+plotshape(sIgnShow, title="انهيار مغلق (SHORT)", text="S BREAKDOWN", style=shape.labeldown, location=location.abovebar, color=color.new(color.red, 0), textcolor=color.white, size=size.tiny)
+plotshape(evShow and evArmed, title="ARMED بصمة كاملة", text="ARMED", style=shape.labelup, location=location.belowbar, color=color.new(color.blue, 10), textcolor=color.white, size=size.tiny)
+plotshape(evShow and evNear, title="NEAR سقف", text="NEAR", style=shape.labelup, location=location.belowbar, color=color.new(color.orange, 10), textcolor=color.white, size=size.tiny)
+plotshape(evShow and evRej, title="فشل اختراق (القاعدة صالحة)", text="BREAK FAIL", style=shape.labeldown, location=location.abovebar, color=color.new(color.orange, 15), textcolor=color.white, size=size.tiny)
+plotshape(evShow and evFail, title="خسارة القاعدة", text="BASE LOSS", style=shape.labeldown, location=location.abovebar, color=color.new(color.red, 5), textcolor=color.white, size=size.tiny)
+plotshape(evShow and evRecover, title="استعادة سعرية فقط", text="RECOVERY", style=shape.labelup, location=location.belowbar, color=color.new(color.gray, 15), textcolor=color.white, size=size.tiny)
+plotshape(evShow and enableShort and evSArmed, title="S: ARMED", text="S ARMED", style=shape.labeldown, location=location.abovebar, color=color.new(color.maroon, 10), textcolor=color.white, size=size.tiny)
+plotshape(evShow and enableShort and evSNear, title="S: NEAR أرضية", text="S NEAR", style=shape.labeldown, location=location.abovebar, color=color.new(color.orange, 10), textcolor=color.white, size=size.tiny)
+plotshape(evShow and enableShort and evSRej, title="S: فشل انهيار (السقف صالح)", text="S BREAK FAIL", style=shape.labelup, location=location.belowbar, color=color.new(color.orange, 15), textcolor=color.white, size=size.tiny)
+plotshape(evShow and enableShort and evSFail, title="S: خسارة السقف (انضغاط)", text="CEILING LOST", style=shape.labelup, location=location.belowbar, color=color.new(color.lime, 5), textcolor=color.black, size=size.tiny)
+plotshape(evShow and enableShort and evSRecover, title="S: استعادة فقط", text="S RECOVERY", style=shape.labelup, location=location.belowbar, color=color.new(color.gray, 15), textcolor=color.white, size=size.tiny)
+
+// ── 20 | علامات اختبارات CSI (DEBUG فقط) ─────────────────────────────────
+plotchar(csiMarksOn and chartOK and csiTestEvent and not csiWeakEvent and not csiRejectEvent, title="CSI: اختبار سقف", char="•", location=location.abovebar, color=color.new(color.silver, 25), size=size.tiny)
+plotchar(csiMarksOn and chartOK and csiWeakEvent, title="CSI: ضعف سقف", char="▲", location=location.abovebar, color=color.new(color.orange, 0), size=size.tiny)
+plotchar(csiMarksOn and chartOK and csiRejectEvent, title="CSI: رفض سقف", char="X", location=location.abovebar, color=color.new(color.red, 0), size=size.tiny)
+plotchar(csiMarksOn and enableShort and chartOK and sCsiTestEvent and not sCsiWeakEvent and not sCsiRejectEvent, title="S CSI: اختبار أرضية", char="•", location=location.belowbar, color=color.new(color.silver, 25), size=size.tiny)
+plotchar(csiMarksOn and enableShort and chartOK and sCsiWeakEvent, title="S CSI: ضعف أرضية", char="▼", location=location.belowbar, color=color.new(color.orange, 0), size=size.tiny)
+plotchar(csiMarksOn and enableShort and chartOK and sCsiRejectEvent, title="S CSI: رفض أرضية", char="X", location=location.belowbar, color=color.new(color.red, 0), size=size.tiny)
+
+// ── 21 | لوحة المراقبة ──────────────────────────────────────────────────
+var table panel = table.new(panelPosStr == "أعلى يمين" ? position.top_right : panelPosStr == "أعلى يسار" ? position.top_left : panelPosStr == "أسفل يمين" ? position.bottom_right : position.bottom_left, 2, 14, border_width=1, frame_color=color.new(color.gray, 70))
+if barstate.islast
+    table.clear(panel, 0, 0, 1, 13)
+    if panelOn
+        color back = color.new(color.rgb(32, 38, 51), 6)
+        color hdr = color.new(color.rgb(42, 35, 100), 0)
+        table.cell(panel, 0, 0, "BJ v7.1 CFE", text_color=color.white, bgcolor=hdr, text_size=size.tiny)
+        table.cell(panel, 1, 0, syminfo.tickerid + " | " + timeframe.period, text_color=color.white, bgcolor=hdr, text_size=size.tiny)
+        table.cell(panel, 0, 1, "حالة LONG", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 1, 1, state, text_color=stage == 5 ? color.lime : stage == 7 ? color.red : color.yellow, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 2, "حالة SHORT", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 1, 2, sState, text_color=sStage == 5 ? color.red : sStage == 7 ? color.lime : color.yellow, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 3, "البصمة المشتركة / 10", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 1, 3, str.tostring(lastScore, "#.##") + " (S " + str.tostring(sLastScore, "#.##") + ")", text_color=lastScore >= armThreshold ? color.lime : lastScore >= buildThreshold ? color.orange : color.white, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 4, "CSI مرشح (سقف/أرضية)", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 1, 4, f_csiName(lastCsiV) + " / " + (enableShort ? f_csiName(sLastCsiV) : "OFF"), text_color=lastCsiV == 2 ? color.orange : lastCsiV == -1 or lastCsiV == 0 ? color.red : color.white, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 5, "سياق MTF (مغلق)", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 1, 5, (tf1Ctx == 1 ? "1h ▲" : tf1Ctx == -1 ? "1h ▼" : "1h ؟") + " " + (tf4Ctx == 1 ? "4h ▲" : tf4Ctx == -1 ? "4h ▼" : "4h ؟") + (useMTFFilter ? " [فلتر]" : ""), text_color=tf4up ? color.lime : tf4down ? color.red : color.white, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 6, "مسار OI (L / S)", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        string oiPanelTxt = useOI ? lastOiPath + " / " + (enableShort ? lastSOiPath : "—") : "OFF"
+        table.cell(panel, 1, 6, str.substring(oiPanelTxt, 0, math.min(str.length(oiPanelTxt), 44)), text_color=oiLongContradiction or (enableShort and oiShortContradiction) ? color.red : oiLongCoherent or (enableShort and oiShortCoherent) ? color.lime : color.orange, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 7, "الحلقة / الاشتعال", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 1, 7, str.tostring(episode) + " / " + (na(firstBreakAt) ? "NONE" : str.format_time(firstBreakAt, "MM-dd HH:mm", "Etc/UTC")), text_color=color.white, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 8, "خطة LONG", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        string planTxtL = not enablePlan ? "OFF" : planState == 0 ? (planSkip != "—" ? "SKIP: " + planSkip : "—") : planState == 1 ? "ACTIVE" : planState == 2 ? "T1 ✓" : planState == 3 ? "STOPPED" : planState == 4 ? "EXPIRED" : planState == 5 ? "T2 ✓" : "INVALIDATED"
+        table.cell(panel, 1, 8, planTxtL, text_color=planState == 3 ? color.red : planState == 5 ? color.lime : planState == 6 or planState == 4 ? color.gray : color.white, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 9, "خطة SHORT", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        string planTxtS = not enablePlan ? "OFF" : planSState == 0 ? (planSSkip != "—" ? "SKIP: " + planSSkip : "—") : planSState == 1 ? "ACTIVE" : planSState == 2 ? "T1 ✓" : planSState == 3 ? "STOPPED" : planSState == 4 ? "EXPIRED" : planSState == 5 ? "T2 ✓" : "INVALIDATED"
+        table.cell(panel, 1, 9, planTxtS, text_color=planSState == 3 ? color.red : planSState == 5 ? color.lime : planSState == 6 or planSState == 4 ? color.gray : color.white, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 0, 10, "السبب الأخير", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+        table.cell(panel, 1, 10, str.substring(lastReason, 0, math.min(str.length(lastReason), 40)) + (isExtended ? " / NO_CHASE" : ""), text_color=color.yellow, bgcolor=back, text_size=size.tiny)
+        if modeDebug
+            bool f3Disp = lastQualifiedBaseTests >= baseTestsNeeded and lastQualifiedReclaims >= 1 and lastQualifiedBaseCpos >= cposMin
+            table.cell(panel, 0, 11, "مكونات بصمة LONG", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+            table.cell(panel, 1, 11, (f1Recent ? "F1✓" : "F1✗") + " " + (f2UpProbes ? "F2✓" : "F2✗") + " " + (f3Disp ? "F3✓" : "F3✗") + " " + (lastCsiV == 2 ? "F4✓" : "F4✗") + " " + (oiObserved and oiLongCoherent ? "F5✓" : "F5✗"), text_color=color.white, bgcolor=back, text_size=size.tiny)
+            table.cell(panel, 0, 12, "CSI المجمد (تفعيل ← الآن)", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+            string csiFrozenTxt = "L: " + f_csiName(frozenCsiV) + "→" + f_csiName(csiCurV) + " ت" + str.tostring(fCapTests) + " ض" + str.tostring(fCapWeak) + " ر" + str.tostring(fCapReject)
+            table.cell(panel, 1, 12, str.substring(csiFrozenTxt, 0, math.min(str.length(csiFrozenTxt), 44)), text_color=csiCurV == 2 ? color.orange : csiCurV == -1 or csiCurV == 0 ? color.red : color.white, bgcolor=back, text_size=size.tiny)
+            table.cell(panel, 0, 13, "نبضات / تسلسل", text_color=color.silver, bgcolor=back, text_size=size.tiny)
+            table.cell(panel, 1, 13, "▲" + str.tostring(lastProbes) + " ▼" + str.tostring(sLastProbes) + (lowerCapEvG ? " | سقف أدنى✓" : "") + (enableShort and sStage >= 3 ? " | S:" + f_csiName(sCsiCurV) : ""), text_color=color.white, bgcolor=back, text_size=size.tiny)
+
+// ── 22 | التنبيهات — تطلق مرة واحدة على شمعة الانتقال المغلقة ─────────────
+alertcondition(evArmed, "BJ7 ARMED بصمة كاملة", "BLACK JOHN v7.1: ARMED — اكتملت البصمة المشتركة على {{ticker}} {{interval}} (شمعة مغلقة)")
+alertcondition(evNear, "BJ7 NEAR سقف", "BLACK JOHN v7.1: NEAR — ضغط على السقف مع تجدد نبضات صعود على {{ticker}} {{interval}}")
+alertcondition(evIgn, "BJ7 اشتعال مغلق", "BLACK JOHN v7.1: IGNITION — كسر إغلاق فوق السقف المجمد على {{ticker}} {{interval}}")
+alertcondition(evRej, "BJ7 فشل اختراق", "BLACK JOHN v7.1: BREAKOUT_REJECTED — عاد الإغلاق تحت السقف والقاعدة صالحة على {{ticker}} {{interval}}")
+alertcondition(evFail, "BJ7 خسارة القاعدة", "BLACK JOHN v7.1: خسارة قاعدة مغلقة على {{ticker}} {{interval}}")
+alertcondition(csiWeakEvent, "BJ7 CSI ضعف سقف", "BLACK JOHN v7.1: CSI — اختبار مُضعِف للسقف (إغلاق متصاعد) على {{ticker}} {{interval}}")
+alertcondition(evSArmed, "BJ7 S ARMED", "BLACK JOHN v7.1: SHORT ARMED — بصمة هبوط كاملة على {{ticker}} {{interval}}")
+alertcondition(evSNear, "BJ7 S NEAR أرضية", "BLACK JOHN v7.1: SHORT NEAR — ضغط على الأرضية مع تجدد نبضات هبوط على {{ticker}} {{interval}}")
+alertcondition(evSIgn, "BJ7 S انهيار مغلق", "BLACK JOHN v7.1: SHORT — انهيار إغلاق تحت الأرضية المجمدة على {{ticker}} {{interval}}")
+alertcondition(evSRej, "BJ7 S فشل انهيار", "BLACK JOHN v7.1: S BREAKDOWN_REJECTED — عاد الإغلاق فوق الأرضية والسقف صالح على {{ticker}} {{interval}}")
+alertcondition(evSFail, "BJ7 S خسارة السقف", "BLACK JOHN v7.1: SHORT — خسارة السقف المحمي (خطر انضغاط) على {{ticker}} {{interval}}")
+
+// ── 23 | مسارات التدقيق للتصدير (نافذة البيانات فقط) ─────────────────────
+plot(chartOK ? stage : na, title="BJ7_AUDIT_STAGE", display=display.data_window)
+plot(chartOK ? episode : na, title="BJ7_AUDIT_EPISODE", display=display.data_window)
+plot(chartOK ? lastScore : na, title="BJ7_AUDIT_FINGERPRINT_SCORE", display=display.data_window)
+plot(chartOK and f1Recent ? 1 : 0, title="BJ7_AUDIT_F1_COMPRESSION", display=display.data_window)
+plot(chartOK and f2UpProbes ? 1 : 0, title="BJ7_AUDIT_F2_UP_PROXIES", display=display.data_window)
+plot(chartOK and f2DnProbes ? 1 : 0, title="BJ7_AUDIT_F2_DN_PROXIES", display=display.data_window)
+plot(chartOK ? lastCsiV : na, title="BJ7_AUDIT_CSI_VERDICT", display=display.data_window)
+plot(chartOK ? csiCurV : na, title="BJ7_AUDIT_CSI_CURRENT", display=display.data_window)
+plot(chartOK and enableShort ? sStage : na, title="BJ7_AUDIT_S_STAGE", display=display.data_window)
+plot(chartOK ? planState : na, title="BJ7_AUDIT_PLAN_STATE", display=display.data_window)
+plot(chartOK and enableShort ? planSState : na, title="BJ7_AUDIT_PLAN_S_STATE", display=display.data_window)

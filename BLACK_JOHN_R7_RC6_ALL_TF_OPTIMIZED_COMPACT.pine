@@ -1,0 +1,2181 @@
+//@version=6
+// ============================================================================
+// BLACK JOHN — BINANCE CANONICAL R7 — SINGLE-CHART CAUSAL VISUALIZER
+// ============================================================================
+// Analytical authority : BLACK_JOHN_BINANCE_CANONICAL_SKILL.md
+//                        (BJ_CANONICAL_FINAL_30D_TRIBUNAL_N1_N2_2026-09-05)
+// Stack revision       : BJ_BINANCE_STACK_2026-09-02_PARALLEL_CAUSAL_R7
+// Execution plan       : BLACK_JOHN_TRADINGVIEW_PINE_V6_IMPLEMENTATION_PLAN.md
+// ----------------------------------------------------------------------------
+// HONESTY CONTRACT (binding — plan §1/§3):
+//   * Native Binance families (Number of Trades, true Quote Volume, Taker
+//     Buy/Sell, OI Quantity, Global/Top L/S) are NOT Pine-native and Pine
+//     cannot call the Binance API. Outputs are therefore TIERED:
+//       CANONICAL_CORE_PARTIAL  — only with a user-VERIFIED OI feed attached
+//       STRUCTURAL_PROXY        — chart OHLCV evidence, OI/L/S/Trades unobserved
+//     Missing families are DISCLOSED, never fabricated. UNOBSERVED != FAILED.
+//   * R7 reference SHA256: 76932eb9a7d95fb2eab2156ea1b483dc9d51eb2a2372b5a5073c41f363b9aa17
+//   * DZIE v3 candidate: bounded interaction, pre-contact snapshots, partial OI branch support.
+//   * No probability or CANONICAL_EXACT claim. Profile constants are uncalibrated.
+//   * RC2: immutable first-encounter geometry and LTF context; split anchor fill/geometry border.
+//   * RC6: event-driven support-contact observer; common price landmark, no forecast.
+//     Separate direct retention from raw-loss/reclaim research. Recovery is not canonical P49 proof.
+//     Administrative observation cap is NOT structural failure. No promotion/forecast from observer.
+//     LTF signed volume and volume/range pulses are PROXY, not native Taker/Trades.
+//   * RC3: independent forward-only symmetric response audit: PRE, CONTACT, SEQUENCE.
+//     Frozen decision close / prior ATR; +/- 1 ATR, 8 subsequent closed bars.
+//     September development / October evaluation did not establish a predictive edge.
+//     This observer never upgrades or invalidates an R7 campaign or geometric role.
+//     Concurrent audit slots are bounded, skipped starts counted; historical log optional.
+//     All non-15m intervals use an experimental chart-bar profile.
+//   * September temporal research: width and close depth dominate a reduced model. No learned classifier deployed.
+//   * RC1 audit: research forecasts disabled; stale evidence and incomplete ledger coverage disclosed.
+//   * Reduced geometry replay is not this Pine implementation or an independent holdout.
+//   * Pre-contact labels are research-only and OFF by default after negative retrospective evaluation.
+//   * Full failure is unavailable; gap/distinct lower-cluster boundaries are separate.
+//   * Verified same-TF lagged OI only. Missing inputs remain UNOBSERVED.
+//   * Legacy campaign FAILURE is withheld: native execution, OI branch and positioning proof incomplete.
+//   * Original measurement profile: Constants the Canonical
+//     leaves to a declared Measurement Profile are explicit inputs (group ②);
+//     defaults follow the Canonical's published §6/§7 guides (24-bar median
+//     baseline; ≈2× volume; ≈1.5× size; cluster 2-in-3 / 3-in-12; retention
+//     checkpoints 3/6/12; acceptance ≈30–120 min).
+//   * Closed-chart-bar decisions on all standard time-based intervals; no cross-TF equivalence claim.
+//   * RC6 performance profile: bounded history / requests; audit observers optional; no live-zone eviction for speed.
+//     DZIE bounds/state are committed only at close; legacy feed behavior retained.
+//   * Compact anchor guides are DISPLAY ONLY. Neither guide is an independent validated S/R zone.
+//     The original analytical envelope, state machine, focus and alerts remain unchanged.
+// ============================================================================
+
+indicator(
+     "BLACK JOHN R7 — RC6 ALL TF Optimized Compact Anchors",
+     shorttitle   = "BJ-R7-RC6",
+     overlay      = true,
+     max_lines_count  = 500,
+     max_labels_count = 500,
+     max_boxes_count  = 500,
+     max_bars_back    = 500,
+     calc_bars_count  = 1000,
+     dynamic_requests = true
+)
+
+// ============================================================================
+// 0. ENUMS — type-safe Canonical vocabulary
+// ============================================================================
+
+enum BJState
+    OBSERVATION         = "OBSERVATION"
+    EXEC_ANOMALY_WATCH  = "EXEC_ANOMALY_WATCH"
+    PREMOVE_BUILDUP     = "PREMOVE_BUILDUP"
+    ARMED               = "ARMED"
+    ARMED_ROTATION      = "ARMED_ROTATION"
+    NEAR_IGNITION       = "NEAR_IGNITION"
+    LIVE_IGNITION       = "LIVE_IGNITION"
+    ACCEPTANCE_WATCH    = "ACCEPTANCE_WATCH"
+    FOLLOW_THROUGH      = "FOLLOW_THROUGH"
+    ACTIVE_CONTINUATION = "ACTIVE_CONTINUATION"
+    LATE_OVEREXTENDED   = "LATE_OVEREXTENDED"
+    RESET               = "RESET"
+    FAILURE             = "FAILURE"
+
+enum BJTier
+    CORE_PARTIAL     = "CORE_PARTIAL_OI_LAGGED"
+    STRUCTURAL_PROXY = "STRUCTURAL_PROXY"
+    INSUFFICIENT     = "INSUFFICIENT_DATA"
+
+enum BJOiPath
+    UNOBSERVED        = "UNOBSERVED"
+    DELEVER_RETENTION = "DELEVERAGING_RETENTION"
+    QUIET_BUILD       = "QUIET_BUILD"
+    NON_COLLAPSE      = "NON_COLLAPSE"
+    PROGRESSIVE       = "PROGRESSIVE_ACCEL"
+    CATCH_UP          = "DELAYED_CATCH_UP"
+    COMPRESSION       = "RETAINED_COMPRESSION_PROXY"
+    REBUILD           = "RESET_REBUILD_PROXY"
+    ADVERSE           = "ADVERSE_UNRESOLVED"
+    INCONCLUSIVE      = "OBSERVED_INCONCLUSIVE"
+    MATERIAL_FAILURE  = "MATERIAL_FAILURE"
+
+enum BJUi
+    CLEAN    = "CLEAN"
+    ANALYST  = "ANALYST"
+    FORENSIC = "FORENSIC"
+
+// ============================================================================
+// 1. INPUTS
+// ============================================================================
+
+string G_MP   = "② Measurement Profile (declared & frozen per run)"
+string G_FEED = "③ Optional verified feeds (Binance-equivalent)"
+string G_UI   = "④ Display"
+
+// ---- Measurement Profile — DISCLOSED, not Canonical-native numbers ---------
+int   i_baseLen        = input.int(24,    "Baseline median window (prior closed bars)", minval = 12, maxval = 200, group = G_MP, tooltip = "Canonical §6: median of the PREVIOUS 24 closed candles; ≥12 minimum.")
+int   i_baseCtxLen     = input.int(72,    "Extended context window", minval = 48, maxval = 300, group = G_MP, tooltip = "Canonical §6: extended context 48–72.")
+float i_pulseVolMult   = input.float(2.0, "Pulse: volume × baseline",  minval = 1.1, step = 0.1, group = G_MP, tooltip = "Canonical §7 guide ≈ 2×.")
+float i_pulseRngMult   = input.float(1.5, "Pulse: range × baseline (avg-size proxy)", minval = 1.1, step = 0.1, group = G_MP, tooltip = "Canonical §7 guide ≈ 1.5×.")
+int   i_clusterWinA    = input.int(3,     "Cluster window A (bars)", minval = 2, maxval = 10, group = G_MP, tooltip = "§7: ≥2 clear pulses within 3 candles.")
+int   i_clusterWinB    = input.int(12,    "Cluster window B (bars)", minval = 6, maxval = 24, group = G_MP, tooltip = "§7: ≥3 pulses within 6–12 candles.")
+int   i_coolBars       = input.int(10,    "Epoch cooling bars (no pulse)", minval = 2, maxval = 40, group = G_MP, tooltip = "R7: ordinary cooling preserves the epoch; cooling ≠ failure.")
+int   i_pivotL         = input.int(5,     "Pivot left bars",  minval = 1, maxval = 50, group = G_MP)
+int   i_pivotR         = input.int(5,     "Pivot right bars (confirmation lag)", minval = 1, maxval = 50, group = G_MP, tooltip = "A pivot is KNOWN only after this many closed bars; decisions key on confirmation time, never formation time.")
+float i_breakMarginAtr = input.float(0.10,"Closed-break margin ×ATR14", minval = 0.0, step = 0.05, group = G_MP, tooltip = "CLOSED_PRICE_BREAK = confirmed chart close above the FROZEN ceiling + margin.")
+float i_retainTolAtr   = input.float(1.0, "Retention tolerance below anchor ×ATR14", minval = 0.1, step = 0.1, group = G_MP, tooltip = "§8 dual-anchor retention band.")
+int   i_acceptMaxBars  = input.int(8,     "ACCEPTANCE_WATCH max age (chart bars)", minval = 2, maxval = 16, group = G_MP, tooltip = "15m reference: 8 bars = 120 minutes. Other intervals preserve bar counts, not elapsed time.")
+float i_noChaseAtr     = input.float(3.0, "NO_CHASE distance from accepted base ×ATR14", minval = 0.5, step = 0.5, group = G_MP, tooltip = "P59 entry-asymmetry warning; never erases structural state.")
+int   i_ceilMinTests   = input.int(2,     "Ceiling pressure: min independent tests", minval = 2, maxval = 6, group = G_MP)
+int   i_ceilMinGap     = input.int(3,     "Min bars between independent ceiling tests", minval = 1, maxval = 12, group = G_MP)
+float i_oiNoisePct     = input.float(2.0, "OI noise floor (% of OI median)", minval = 0.1, step = 0.1, group = G_MP, tooltip = "Verified-OI feeds only. OI direction alone NEVER gates (multi-path lock §1.1.5).")
+
+// ---- Optional verified feeds ------------------------------------------------
+// The symbol is read from the ACTIVE chart. OI still needs explicit verification.
+bool   i_useOi      = input.bool(false, "Enable OI feed (auto chart symbol)", group = G_FEED, tooltip = "Uses the active Binance perpetual chart's matching _OI symbol, ONLY when verified as OI QUANTITY with equivalent cadence on the selected decision timeframe. Leave OFF if unknown.")
+bool   i_oiVerified = input.bool(false, "I verified OI unit/venue/cadence parity", group = G_FEED, tooltip = "Mandatory honesty gate (plan §3). An available _OI ticker alone does not prove unit equivalence.")
+bool   i_useSpot    = input.bool(false, "Enable same-asset Binance Spot availability check", group = G_FEED, tooltip = "The spot symbol is derived automatically from the active chart. Missing listings remain UNOBSERVED.")
+
+// ---- DZIE independent measurement profile (heuristics, NOT calibrated probabilities) ----
+string G_DZ = "⑤ DZIE v3 — causal interaction proxy"
+bool dzEnabled = input.bool(true, "Enable DZIE", group = G_DZ)
+int dzKeep = input.int(100, "Tracked zones (bounded ledger)", minval = 1, maxval = 200, group = G_DZ)
+int dzDrawLimit = input.int(12, "Maximum visible historical zones", minval = 1, maxval = 30, group = G_DZ)
+int dzEncounterBars = input.int(8, "Interaction window (closed bars)", minval = 2, maxval = 24, group = G_DZ)
+bool dzShowHistory = input.bool(false, "Show older tracked zones", group = G_DZ)
+bool dzColorState = input.bool(true, "Color zones by lifecycle", group = G_DZ)
+bool dzLabels = input.bool(false, "Zone pre-contact and latest-zone outcome markers", group = G_DZ)
+bool dzExperimentalForecast = input.bool(false, "Show legacy UNVALIDATED pre-contact research labels", group = G_DZ, tooltip = "OFF by default. Legacy research labels only; predictive alerts intentionally suppressed after negative evidence.")
+bool dzAlerts = input.bool(false, "Latest-zone observed geometry alerts (proxy)", group = G_DZ)
+bool dzLegacyAlerts = input.bool(false, "Enable legacy campaign PROXY alerts", group = G_DZ)
+bool dzAuditEnabled = input.bool(false, "RC3 symmetric response audit (observed, not forecast)", group = G_DZ)
+bool dzAuditLogging = input.bool(false, "Audit START/END log in FORENSIC mode", group = G_DZ)
+bool dzN2Observe = input.bool(false, "RC6 event sequence evidence (research PROXY)", group = G_DZ)
+int dzN2Cap = input.int(24, "Sequence observation cap (not failure)", minval = 4, maxval = 48, group = G_DZ)
+int dzAcceptBars = input.int(2, "Geometric outside closes (not R7 activation)", minval = 1, maxval = 10, group = G_DZ)
+float dzMarginATR = input.float(0.10, "Acceptance margin × birth ATR", minval = 0, maxval = 2, step = 0.05, group = G_DZ)
+float dzNearATR = input.float(0.50, "Approach distance × prior ATR", minval = 0, maxval = 5, step = 0.05, group = G_DZ)
+float dzPushATR = input.float(0.40, "Adverse price progress × prior ATR", minval = 0.05, step = 0.05, group = G_DZ)
+float dzVolMult = input.float(1.25, "Elevated volume × prior median", minval = 1, step = 0.05, group = G_DZ)
+float dzDeltaMin = input.float(0.10, "LTF signed-volume imbalance threshold", minval = 0.01, maxval = 1, step = 0.01, group = G_DZ)
+float dzAbsATR = input.float(0.05, "Minimum opposite displacement × prior ATR", minval = 0, step = 0.05, group = G_DZ)
+bool dzUseLtf = input.bool(true, "Use lower-TF signed volume PROXY", group = G_DZ)
+bool dzAutoLtf = input.bool(true, "Auto-select bounded lower timeframe", group = G_DZ)
+string dzManualLtf = input.timeframe("1", "Manual lower timeframe (auto OFF)", group = G_DZ)
+bool dzAllowSeconds = input.bool(false, "Allow seconds LTF (if plan/data supports it)", group = G_DZ)
+float dzMinCoverage = input.float(0.80, "Minimum LTF coverage", minval = 0.1, maxval = 1.0, step = 0.05, group = G_DZ)
+float dzMaxVolumeMismatch = input.float(0.20, "Maximum LTF/chart volume mismatch", minval = 0, maxval = 1, step = 0.05, group = G_DZ)
+
+// ---- UI ----------------------------------------------------------------------
+BJUi  i_mode       = input.enum(BJUi.CLEAN, "UI mode", group = G_UI)
+bool  i_showZones  = input.bool(true, "Structure zones (base/ceiling)", group = G_UI)
+string i_zoneView = input.string("Compact anchors A+B", "Zone display", options = ["Compact anchors A+B", "Anchor A only", "Anchor B only", "Full structure"], group = G_UI, tooltip = "Display only. Full analytical bounds and all state transitions remain unchanged. Compact guides are NOT independently validated support/resistance or stop levels.")
+float i_guidePct = input.float(2.0, "Compact width max % of anchor", minval = 0.1, maxval = 10.0, step = 0.1, group = G_UI, tooltip = "Total guide width <= min(0.5 birth ATR, selected percent of raw anchor), subject to minimum tick and parent envelope. Visual setting, not analytical tolerance.")
+bool  i_showPulses = input.bool(true, "Execution pulse dots (ANALYST+)", group = G_UI)
+bool  i_showWatch  = input.bool(true, "R7 DISCOVERY_WATCH markers (ANALYST+)", group = G_UI)
+bool  i_showPanel  = input.bool(true, "Status panel", group = G_UI)
+int   i_histEvents = input.int(60,   "Max historical markers kept", minval = 5, maxval = 450, group = G_UI)
+
+// ============================================================================
+// 2. RUNTIME ENVIRONMENT GATE (fail-closed, plan §3)
+// ============================================================================
+
+if not chart.is_standard and barstate.isfirst
+    runtime.error("BJ-R7: non-standard chart (Renko/HA/PnF) is inadmissible price evidence (Canonical file/TF authority). Use a standard candlestick chart.")
+
+// Tick/non-time charts have no fixed bar duration or equivalent OI cadence.
+if timeframe.isticks and barstate.isfirst
+    runtime.error("BJ-R7: use a standard time-based chart; tick charts are not supported.")
+int chartSeconds = timeframe.isticks ? 0 : timeframe.in_seconds()
+bool decisionTF = chart.is_standard and chartSeconds > 0 and not timeframe.isticks
+bool is15m = timeframe.isminutes and chartSeconds == 900
+bool chartGap = bar_index > 0 and (na(time_close[1]) or time != time_close[1])
+string opMode = timeframe.period + (is15m ? " | 15m PARTIAL" : " | TF-LOCAL PROXY (experimental)")
+
+// Auto-follow the instrument selected in the chart. Never fall back to BTC.
+string chartSymbol  = ticker.standard(syminfo.tickerid)
+bool   binanceChart = syminfo.prefix == "BINANCE"
+string i_oiTicker   = binanceChart ? (syminfo.prefix + ":" + syminfo.ticker + "_OI") : ""
+string i_spotTicker = binanceChart and syminfo.basecurrency != "" and syminfo.currency != "" ?
+                      ("BINANCE:" + syminfo.basecurrency + syminfo.currency) : ""
+
+// ============================================================================
+// 3. TYPES
+// ============================================================================
+
+type EpochRec
+    int   id
+    int   firstPulseBar
+    int   firstPulseTime   // bar_time anchor: no 9999-bar drawing limit
+    int   clusterDoneBar
+    int   lastPulseBar
+    float preClose        // frozen pre-cluster close anchor (dual anchor A)
+    float clusterLow      // frozen cluster-low anchor (dual anchor B)
+    bool  active
+    float clusterHigh = na
+    float anchorAtr = na
+
+type EpisodeRec
+    int     id
+    int     startedBar
+    BJState state
+    int     armedBar
+    int     armedTime      // frozen ceiling/floor drawing anchor (same ARMED event)
+    float   frozenCeiling   // write-once at first ARMED of the attempt (§1.1.4)
+    int     ceilingFrozenAt
+    float   protectedFloor
+    int     firstTriggerBar // IMMUTABLE (§11.1)
+    int     firstTriggerTime
+    int     secondaryCount
+    int     lastSecondaryBar
+    float   contCeiling     // post-trigger continuation ceiling — never rewrites frozenCeiling
+    float   acceptedBase    // latest accepted higher base (rebasing)
+    bool    failedAttempt
+    bool    alive
+    float episodeLow = na
+    float episodeATR = na
+    int lossBar = na
+    int failReclaimBar = na
+    int reclaimBar = na
+
+// ============================================================================
+// 4. CORE DATA & SELF-BASELINE (Canonical §5/§6 — PRIOR closed bars only)
+// ============================================================================
+
+float atr14      = ta.atr(14)
+float quoteProxy = volume * close          // DISCLOSED derived proxy (not native Binance quoteAssetVolume)
+float rng        = high - low
+
+// Baselines shifted [1]: the current bar is NEVER inside its own baseline (§6).
+float baseVol    = ta.median(volume[1],     i_baseLen)
+float baseQuote  = ta.median(quoteProxy[1], i_baseLen)
+float baseRng    = ta.median(rng[1],        i_baseLen)
+int barsAfterGap = ta.barssince(chartGap)
+bool  baseReady  = bar_index > i_baseLen + i_pivotR + 1 and (na(barsAfterGap) or barsAfterGap > i_baseLen) and baseVol > 0 and baseRng > 0
+
+// Relative execution dimensions vs the symbol's OWN baseline (§4/§7)
+float volX   = baseReady ? volume     / baseVol   : na
+float quoteX = baseReady ? quoteProxy / baseQuote : na
+float rngX   = baseReady ? rng        / baseRng   : na
+
+// Execution Pulse (§7): ≥2 INDEPENDENT dimensions expand materially.
+// Pine-native: volume + range. Quote-proxy = disclosed derived third.
+// §7: volume and derived quoteProxy are not independent evidence.
+// Volume+range is a price/volume anomaly proxy, never a native execution pulse.
+bool isPulse = baseReady and volX >= i_pulseVolMult and rngX >= i_pulseRngMult
+
+// ============================================================================
+// 5. OPTIONAL VERIFIED OI FEED (multi-path OI engine, §9)
+// ============================================================================
+
+bool  oiWanted = i_useOi and i_oiVerified and i_oiTicker != ""
+float oiRaw = na
+int oiSampleTime = na
+if oiWanted and decisionTF
+    [oiVal, oiT] = request.security(i_oiTicker, timeframe.period, [close[1], time_close[1]], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true, calc_bars_count = 1002)
+    oiRaw := oiVal
+    oiSampleTime := oiT
+// Previous closed same-TF sample, explicitly lagged, not contemporaneous execution.
+bool oiAvail = oiWanted and decisionTF and not na(oiRaw) and oiRaw > 0 and not na(oiSampleTime) and oiSampleTime == time
+
+// Spot availability check for legacy panel; DZIE uses separately aligned spot context.
+float spotRaw = na
+int spotSampleTime = na
+if decisionTF and i_useSpot and i_spotTicker != ""
+    [spotPrevious, spotPreviousTime] = request.security(i_spotTicker, timeframe.period, [close[1], time_close[1]], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true, calc_bars_count = 1002)
+    spotRaw := spotPrevious
+    spotSampleTime := spotPreviousTime
+bool spotAvail = i_useSpot and not na(spotRaw) and spotRaw > 0 and not na(spotSampleTime) and spotSampleTime == time
+
+float oiMed      = ta.median(oiRaw[1], i_baseLen)
+float oiDelta    = oiAvail and oiAvail[1] and not chartGap and oiSampleTime == time and oiSampleTime[1] == time[1] ? oiRaw - oiRaw[1] : na
+float oiAbsChange = math.abs(ta.change(oiRaw))
+float oiDeltaMed = ta.median(oiAbsChange[1], i_baseLen)
+float oiNoise    = math.max(nz(oiDeltaMed, 0.0), nz(oiMed, 0.0) * i_oiNoisePct / 100.0)
+
+// OI up/down step counts over the last 12 bars (progressive test)
+int oiUpSteps = 0
+int oiDnSteps = 0
+if oiAvail
+    for k = 0 to 11
+        if not na(oiRaw[k]) and not na(oiRaw[k+1])
+            oiUpSteps += oiRaw[k] > oiRaw[k+1] ? 1 : 0
+            oiDnSteps += oiRaw[k] < oiRaw[k+1] ? 1 : 0
+
+// ============================================================================
+// 6. PRICE STRUCTURE ENGINE (plan §5) — causal pivots, bases, ceilings
+// ============================================================================
+
+float pHi = ta.pivothigh(i_pivotL, i_pivotR)
+float pLo = ta.pivotlow(i_pivotL, i_pivotR)
+
+var array<EpochRec>   epochs   = array.new<EpochRec>()
+var array<EpisodeRec> episodes = array.new<EpisodeRec>()
+
+var int   nextEpisodeId = 1
+var int   nextEpochId   = 0
+var float candCeiling   = na
+var float candFloor     = na
+var int   ceilTests     = 0
+var float lastPullDepth = na
+var bool  pullShrink    = false
+var int   lastCeilBar   = na
+var int   lastCeilLowBar= na
+// Exact unbounded running lows replace ta.lowest() with a dynamically growing
+// lookback, which can exceed Pine's historical buffer on long-lived episodes.
+var float lowSinceTest   = na
+var float lowSinceAnchor = na
+var int   lastPulseBar  = na
+var int   lastPulseTime = na
+var array<int> pulseBars = array.new<int>()
+var map<string, bool> alertedKeys = map.new<string, bool>()   // dedup by immutable transition identity (§1.1.9)
+var BJState prevCommittedState = BJState.OBSERVATION            // state just BEFORE the most recently closed transition
+
+EpisodeRec cur = array.size(episodes) > 0 ? array.last(episodes) : na
+if na(cur)
+    cur := EpisodeRec.new(nextEpisodeId, 0, BJState.OBSERVATION, na, na, na, na, na, na, na, 0, na, na, na, false, true)
+    array.push(episodes, cur)
+
+bool confirmed = barstate.isconfirmed and decisionTF
+bool failureTransition = false
+int  failedEpisodeId   = na
+var string boundaryReason = "NONE"
+bool boundaryEvent = false
+if confirmed and chartGap
+    cur.alive := false
+    nextEpisodeId += 1
+    cur := EpisodeRec.new(nextEpisodeId, bar_index, BJState.OBSERVATION, na, na, na, na, na, na, na, 0, na, na, na, false, true)
+    array.push(episodes, cur)
+    if array.size(episodes) > 200
+        array.shift(episodes)
+    if array.size(epochs) > 0
+        EpochRec previousEpoch = array.last(epochs)
+        previousEpoch.active := false
+    array.clear(pulseBars)
+    lastPulseBar := na
+    lastPulseTime := na
+    candCeiling := na
+    candFloor := na
+    ceilTests := 0
+    lastPullDepth := na
+    pullShrink := false
+    lastCeilBar := na
+    lastCeilLowBar := na
+    lowSinceTest := na
+    lowSinceAnchor := na
+    prevCommittedState := BJState.OBSERVATION
+    boundaryReason := "SPLIT_UNCERTAIN_DATA_GAP"
+    boundaryEvent := true
+
+// --- Candidate ceiling/floor maintenance -------------------------------------
+// Pre-ARMED ceiling MAY evolve; post-ARMED ceiling is FROZEN (§1.1.4).
+if confirmed and baseReady and not na(pHi) and na(cur.armedBar)
+    candCeiling := na(candCeiling) ? pHi : math.max(candCeiling, pHi)
+if confirmed and baseReady and not na(pLo)
+    if na(candFloor) or na(cur.armedBar)
+        candFloor := pLo
+    else
+        candFloor := math.max(candFloor, pLo)   // higher-base tracking
+
+// --- Ceiling pressure: independent tests + shrinking pullbacks (P54) ---------
+// The two running minima retain the EXACT historical ranges of the previous
+// ta.lowest(low, bar_index - lastCeilLowBar), without a growing history offset.
+if confirmed
+    lowSinceTest := na(lowSinceTest) ? low : math.min(lowSinceTest, low)
+    if not na(lastCeilLowBar)
+        lowSinceAnchor := na(lowSinceAnchor) ? low : math.min(lowSinceAnchor, low)
+float refCeil = nz(cur.frozenCeiling, candCeiling)
+bool  touchCeil = not na(refCeil) and high >= refCeil - i_retainTolAtr * atr14
+if confirmed and touchCeil and (na(lastCeilBar) or bar_index - lastCeilBar >= i_ceilMinGap)
+    // pullback depth since the previous independent ceiling test
+    float pullLow = na(lastCeilLowBar) ? low : lowSinceAnchor
+    float depth   = refCeil - pullLow
+    pullShrink     := na(lastPullDepth) ? false : depth < lastPullDepth
+    lastPullDepth  := depth
+    ceilTests      += 1
+    bool  hadLastTest = not na(lastCeilBar)
+    lastCeilLowBar := hadLastTest ? lastCeilBar : bar_index
+    lastCeilBar    := bar_index
+    lowSinceAnchor := hadLastTest ? lowSinceTest : na
+    lowSinceTest   := na
+
+// ============================================================================
+// 7. EXECUTION EPOCH LIFECYCLE (§7/§7.1 + R7 windows 5/10/20/40)
+// ============================================================================
+
+if confirmed and isPulse
+    array.push(pulseBars, bar_index)
+    lastPulseBar := bar_index
+    lastPulseTime := time
+    if array.size(pulseBars) > 128
+        array.shift(pulseBars)
+
+// One bounded reverse pass rather than six separate scans. The pulse ledger,
+// confirmed-bar insertion, and gap resets are unchanged.
+f_pulseCounts() =>
+    int p5 = 0
+    int p10 = 0
+    int p20 = 0
+    int p40 = 0
+    int pA = 0
+    int pB = 0
+    int maxWin = math.max(40, math.max(i_clusterWinA, i_clusterWinB))
+    if array.size(pulseBars) > 0
+        for i = array.size(pulseBars) - 1 to 0
+            int age = bar_index - array.get(pulseBars, i)
+            if age >= maxWin
+                break
+            p5 += age < 5 ? 1 : 0
+            p10 += age < 10 ? 1 : 0
+            p20 += age < 20 ? 1 : 0
+            p40 += age < 40 ? 1 : 0
+            pA += age < i_clusterWinA ? 1 : 0
+            pB += age < i_clusterWinB ? 1 : 0
+    [p5, p10, p20, p40, pA, pB]
+
+[pulses5, pulses10, pulses20, pulses40, pulsesA, pulsesB] = f_pulseCounts()
+
+// Cluster completion (§7): ≥2 clear pulses in window A OR ≥3 in window B.
+bool clusterDone  = pulsesA >= 2 or pulsesB >= 3
+bool epochCooling = not na(lastPulseBar) and (bar_index - lastPulseBar) >= i_coolBars
+bool epochActive  = array.size(epochs) > 0 and array.last(epochs).active
+
+// New epoch only when a cluster completes AND (no epoch OR the previous one
+// cooled). Ordinary later pulses EXTEND the active epoch — same identity (§17.2).
+if confirmed and clusterDone and isPulse
+    if array.size(epochs) == 0 or not array.last(epochs).active
+        // §7.1 / §8.1: first contributing pulse, not the last pulse.
+        int firstA = na
+        int firstB = na
+        if array.size(pulseBars) > 0
+            for j = array.size(pulseBars) - 1 to 0
+                int pb = array.get(pulseBars, j)
+                int age = bar_index - pb
+                if age >= math.max(i_clusterWinA, i_clusterWinB)
+                    break
+                if age < i_clusterWinA
+                    firstA := pb
+                if age < i_clusterWinB
+                    firstB := pb
+        int first = pulsesA >= 2 and pulsesB >= 3 ? math.min(firstA, firstB) : pulsesA >= 2 ? firstA : firstB
+        if not na(first) and first > 0 and not na(atr14) and atr14 > 0
+            int span = bar_index - first
+            float pre = close[span + 1]
+            float cl = low
+            float ch = high
+            bool continuous = not na(pre)
+            for off = 0 to span
+                cl := math.min(cl, low[off])
+                ch := math.max(ch, high[off])
+                continuous := continuous and not na(time_close[off + 1]) and time[off] == time_close[off + 1]
+            if continuous
+                nextEpochId += 1
+                EpochRec ep = EpochRec.new(nextEpochId, first, time[span], bar_index, bar_index, pre, cl, true)
+                ep.clusterHigh := ch
+                ep.anchorAtr := atr14
+                array.push(epochs, ep)
+                // Zone ledger retains its own immutable copy. Bound legacy epoch storage.
+                if array.size(epochs) > 200
+                    array.shift(epochs)
+                epochActive := true
+    else
+        EpochRec currentEpoch = array.last(epochs)
+        currentEpoch.lastPulseBar := nz(lastPulseBar, bar_index)
+        array.set(epochs, array.size(epochs) - 1, currentEpoch)
+if confirmed and epochActive and epochCooling and pulsesA == 0
+    EpochRec currentEpoch = array.last(epochs)
+    currentEpoch.active := false
+    array.set(epochs, array.size(epochs) - 1, currentEpoch)
+    epochActive := false
+
+// Separate episode boundary from the unavailable complete failure package.
+// A new cluster after failed reclaim must start after that failure and be
+// spatially distinct from the old floor. This is a declared structural proxy.
+if confirmed and array.size(epochs) > 0
+    EpochRec eBoundary = array.last(epochs)
+    bool independent = eBoundary.clusterDoneBar == bar_index and not na(cur.failReclaimBar) and eBoundary.firstPulseBar > cur.failReclaimBar and not na(cur.episodeLow) and eBoundary.clusterHigh < cur.episodeLow - cur.episodeATR
+    if independent
+        cur.alive := false
+        nextEpisodeId += 1
+        cur := EpisodeRec.new(nextEpisodeId, bar_index, BJState.OBSERVATION, na, na, na, na, na, na, na, 0, na, na, na, false, true)
+        array.push(episodes, cur)
+        if array.size(episodes) > 200
+            array.shift(episodes)
+        candCeiling := eBoundary.clusterHigh
+        candFloor := eBoundary.clusterLow
+        ceilTests := 0
+        lastPullDepth := na
+        pullShrink := false
+        lastCeilBar := na
+        lastCeilLowBar := na
+        lowSinceTest := na
+        lowSinceAnchor := na
+        prevCommittedState := BJState.OBSERVATION
+        boundaryReason := "FAILED_RECLAIM_DISTINCT_LOWER_CLUSTER_PROXY"
+        boundaryEvent := true
+    if na(cur.episodeLow) and eBoundary.clusterDoneBar == bar_index
+        cur.episodeLow := eBoundary.clusterLow
+        cur.episodeATR := eBoundary.anchorAtr
+    if not na(cur.episodeLow)
+        float limit = cur.episodeLow - i_retainTolAtr * cur.episodeATR
+        if close < limit
+            if na(cur.lossBar)
+                cur.lossBar := bar_index
+            else if bar_index > cur.lossBar and high >= cur.episodeLow and na(cur.failReclaimBar)
+                cur.failReclaimBar := bar_index
+            cur.reclaimBar := na
+        else if not na(cur.lossBar) and close >= cur.episodeLow
+            if na(cur.reclaimBar)
+                cur.reclaimBar := bar_index
+            else if bar_index > cur.reclaimBar and low >= cur.episodeLow and isPulse and close > close[1]
+                cur.lossBar := na
+                cur.failReclaimBar := na
+                cur.reclaimBar := na
+        else if not na(cur.lossBar)
+            cur.reclaimBar := na
+
+// ============================================================================
+// 8. DUAL-ANCHOR RETENTION (§8/§8.1)
+// ============================================================================
+
+bool retentionOK  = false
+bool higherBaseOK = false
+if epochActive
+    EpochRec e = array.last(epochs)
+    bool anchorA = close >= e.preClose - i_retainTolAtr * e.anchorAtr
+    bool anchorB = low >= e.clusterLow - 0.25 * e.anchorAtr
+    // §8: raw pre-anchor may be lost without terminal base failure.
+    // Proxy retention, not proof of a full OI/execution packet.
+    retentionOK := anchorB and (anchorA or close >= e.clusterLow)
+    higherBaseOK := not na(candFloor) and candFloor > e.clusterLow + 0.5 * atr14
+
+// ============================================================================
+// 9. OI × PRICE RESPONSE — retention vs failure resolved WITH price (§9)
+// ============================================================================
+
+// Lagged sample refers to the previous closed bar, never the current bar.
+// These are partial branch diagnostics, NOT native R7 proof.
+bool oiPair = oiAvail and oiAvail[1] and not na(oiDelta) and not na(oiMed) and oiMed > 0 and oiNoise > 0
+bool oiWindow = oiPair
+if oiWindow
+    for k = 0 to 11
+        oiWindow := oiWindow and oiAvail[k] and oiAvail[k+1] and not na(oiRaw[k+1]) and not chartGap[k] and oiSampleTime[k] == time[k] and oiSampleTime[k+1] == time[k+1]
+        if not oiWindow
+            break
+float priorRange12 = ta.highest(high[1], 12) - ta.lowest(low[1], 12)
+bool quietPrior = not na(atr14[1]) and priorRange12 <= 4.0 * atr14[1]
+float oiNet12 = oiWindow ? oiRaw - oiRaw[12] : na
+float oiOldStep = oiWindow ? (oiRaw[6] - oiRaw[12]) / 6.0 : na
+float oiNewStep = oiWindow ? (oiRaw - oiRaw[6]) / 6.0 : na
+f_oiContext(bool retained, bool renewed, bool priceLost) =>
+    BJOiPath path = BJOiPath.UNOBSERVED
+    if oiPair
+        path := BJOiPath.INCONCLUSIVE
+        if (priceLost and oiDelta < -oiNoise) or (oiDelta < -2.0 * oiNoise and not retained)
+            path := BJOiPath.ADVERSE
+        else if retained and renewed
+            if oiDelta < -oiNoise and close[1] >= close[2] - 0.25 * atr14[1]
+                path := BJOiPath.DELEVER_RETENTION
+            else if oiWindow and oiNet12 > oiNoise and oiUpSteps > oiDnSteps and oiNewStep > math.max(0.0, oiOldStep)
+                path := BJOiPath.PROGRESSIVE
+            else if oiWindow and oiNet12 > oiNoise and quietPrior
+                path := BJOiPath.QUIET_BUILD
+            else if oiWindow and quietPrior and math.abs(oiNet12) <= oiNoise
+                path := BJOiPath.COMPRESSION
+            else if math.abs(oiDelta) <= oiNoise and (not oiWindow or oiNet12 >= -oiNoise)
+                path := BJOiPath.NON_COLLAPSE
+    path
+f_oiSupport(BJOiPath path) =>
+    path == BJOiPath.DELEVER_RETENTION or path == BJOiPath.QUIET_BUILD or path == BJOiPath.NON_COLLAPSE or path == BJOiPath.PROGRESSIVE or path == BJOiPath.COMPRESSION or path == BJOiPath.REBUILD or path == BJOiPath.CATCH_UP
+BJOiPath oiPath = boundaryEvent ? BJOiPath.UNOBSERVED : f_oiContext(retentionOK[1], pulsesB[1] >= 2, not na(cur.lossBar))
+bool oiCoherent = f_oiSupport(oiPath)
+// Exact Material OI Failure and full failure remain unproven with missing native evidence.
+
+// ============================================================================
+// 10. CANONICAL STATE MACHINE (§11 + R7) — closed bars only
+// ============================================================================
+
+if confirmed and baseReady
+    BJState committedBefore = cur.state
+    BJState newState = cur.state == BJState.LIVE_IGNITION and not na(cur.firstTriggerBar) and bar_index > cur.firstTriggerBar ? BJState.EXEC_ANOMALY_WATCH : cur.state
+
+    // -- FAILURE (Complete Failure Package §13): base loss + failed reclaim +
+    //    material OI failure + execution contraction. Never one red candle.
+    bool baseLost     = epochActive and close < array.last(epochs).clusterLow - i_retainTolAtr * atr14
+    bool execContract = pulses20 == 0
+    // §13: missing OI/native execution/failed reclaim proof cannot pass the failure bundle.
+    // Withhold complete campaign failure in this partial implementation.
+    bool fullFailure = false // exact failure deliberately unavailable; independent boundary engine above
+
+    // -- RESET (P61): controlled flush while the broader base survives.
+    bool resetCond = epochActive and not baseLost and execContract and close < array.last(epochs).preClose and
+                     (cur.state == BJState.ARMED or cur.state == BJState.ARMED_ROTATION or cur.state == BJState.NEAR_IGNITION)
+
+    // -- LIVE_IGNITION (§11.1): CLOSED break above FROZEN ceiling + material
+    //    execution expansion + price acceptance + coherent OI path.
+    bool closedBreak = not na(cur.frozenCeiling) and close > cur.frozenCeiling + i_breakMarginAtr * atr14
+    bool acceptance  = closedBreak and low >= cur.frozenCeiling - 0.5 * atr14
+    bool liveTrig    = closedBreak and isPulse and acceptance and oiCoherent and na(cur.lossBar)
+
+    // -- Continuation break: closed break of the CONTINUATION ceiling (a NEW
+    //    post-trigger anchor; the frozen first ceiling is never rewritten).
+    bool contBreak = not na(cur.firstTriggerBar) and na(cur.lossBar) and not na(cur.contCeiling) and
+                     close > cur.contCeiling + i_breakMarginAtr * atr14 and isPulse and oiCoherent
+
+    // -- NEAR_IGNITION (P54): ARMED + repeated ceiling pressure + smaller
+    //    pullbacks + renewed execution + protected base.
+    bool renewedExec = pulsesA >= 1
+    bool nearIgn = (cur.state == BJState.ARMED or cur.state == BJState.ARMED_ROTATION) and
+                   ceilTests >= i_ceilMinTests and pullShrink and renewedExec and retentionOK and oiCoherent
+
+    // -- ARMED (P52): protected/retained structure + valid OI branch +
+    //    repeated meaningful execution. Fresh OI gain NOT required (§1.1.5).
+    bool armedCond   = epochActive and retentionOK and oiCoherent and pulsesB >= 3 and not na(candCeiling) and not na(candFloor) and candCeiling > candFloor and close <= candCeiling
+
+    // -- PREMOVE_BUILDUP (P51): ≥2 pulses + partial retention + coherent OI.
+    bool premoveCond = epochActive and pulsesB >= 2 and oiCoherent and (retentionOK or not na(candFloor))
+
+    // ---- transitions (priority order) ----
+    if fullFailure
+        newState := BJState.FAILURE
+    else if liveTrig and na(cur.firstTriggerBar)
+        newState := BJState.LIVE_IGNITION
+    else if nearIgn
+        newState := BJState.NEAR_IGNITION
+    else if resetCond
+        newState := BJState.RESET
+    else if armedCond and na(cur.firstTriggerBar) and (cur.state == BJState.OBSERVATION or cur.state == BJState.EXEC_ANOMALY_WATCH or cur.state == BJState.PREMOVE_BUILDUP)
+        newState := BJState.ARMED
+    else if premoveCond and cur.state == BJState.OBSERVATION
+        newState := BJState.PREMOVE_BUILDUP
+    else if isPulse and cur.state == BJState.OBSERVATION
+        newState := BJState.EXEC_ANOMALY_WATCH
+
+    // ---- post-trigger lifecycle (§11): ACCEPTANCE (≈30–120 min) →
+    //      FOLLOW_THROUGH → ACTIVE_CONTINUATION; rebased to LATEST accepted base.
+    //      LIVE bar itself is exempt (it is the immutable trigger candle).
+    if not na(cur.firstTriggerBar) and newState != BJState.FAILURE and newState != BJState.LIVE_IGNITION
+        int   barsSinceTrig = bar_index - cur.firstTriggerBar
+        float refBase       = nz(cur.acceptedBase, cur.frozenCeiling)
+        bool  baseOK        = not na(refBase) and low >= refBase - i_retainTolAtr * atr14
+        if barsSinceTrig <= i_acceptMaxBars and baseOK and oiCoherent
+            newState := BJState.ACCEPTANCE_WATCH
+        else if baseOK and renewedExec and oiCoherent
+            newState := BJState.FOLLOW_THROUGH
+        else if baseOK and oiCoherent
+            newState := BJState.ACTIVE_CONTINUATION
+        else
+            newState := BJState.EXEC_ANOMALY_WATCH
+
+    // ---- RE-ARM (P47/P53): failed attempt, base survives, OI coherent,
+    //      execution returns — same episode, no untouched-PRE regression.
+    if cur.failedAttempt and na(cur.firstTriggerBar) and retentionOK and oiCoherent and renewedExec and
+       (newState == BJState.RESET or newState == cur.state)
+        newState := BJState.ARMED_ROTATION
+
+    // ---- LATE / OVEREXTENDED (P60): extension + QUALITY deterioration only.
+    //      Appreciation alone is never "late" (§12).
+    bool overext      = not na(cur.acceptedBase) and (close - cur.acceptedBase) > i_noChaseAtr * atr14
+    bool qualityDecay = execContract or (oiAvail and oiPath == BJOiPath.MATERIAL_FAILURE)
+    if overext and qualityDecay and (newState == BJState.ACTIVE_CONTINUATION or newState == BJState.FOLLOW_THROUGH)
+        newState := BJState.LATE_OVEREXTENDED
+
+    // Missing/unsupported OI cannot promote or sustain a current proxy verdict.
+    // Preserve historical trigger identity; the visual status is evidence watch.
+    if (not oiCoherent or not na(cur.lossBar)) and newState != BJState.FAILURE and newState != BJState.RESET
+        newState := epochActive or not na(cur.armedBar) ? BJState.EXEC_ANOMALY_WATCH : BJState.OBSERVATION
+    // ---- ledger writes (write-once rules) ----
+    if newState == BJState.ARMED and na(cur.armedBar)
+        cur.armedBar        := bar_index
+        cur.armedTime       := time
+        cur.frozenCeiling   := candCeiling            // FREEZE activation ceiling
+        cur.ceilingFrozenAt := bar_index
+        cur.protectedFloor  := candFloor
+    if newState == BJState.LIVE_IGNITION and liveTrig and na(cur.firstTriggerBar)
+        cur.firstTriggerBar  := bar_index             // IMMUTABLE first trigger
+        cur.firstTriggerTime := time
+        cur.acceptedBase     := cur.frozenCeiling     // trigger base
+        cur.contCeiling      := na
+    if contBreak and na(cur.lossBar)
+        cur.secondaryCount   += 1                     // SECONDARY_TRIGGER #n
+        cur.lastSecondaryBar := bar_index
+        cur.contCeiling      := na                    // re-arm for the next ceiling
+    // evolve the continuation ceiling from post-trigger confirmed pivot highs
+    if not na(cur.firstTriggerBar) and not na(pHi) and bar_index - i_pivotR > cur.firstTriggerBar
+        cur.contCeiling := na(cur.contCeiling) ? pHi : math.max(cur.contCeiling, pHi)
+    // track an accepted HIGHER base after the trigger (rebasing, §12)
+    if not na(cur.firstTriggerBar) and not na(pLo) and bar_index - i_pivotR > cur.firstTriggerBar and pLo > nz(cur.acceptedBase, pLo) and low >= pLo and oiCoherent and isPulse and close > close[1]
+        cur.acceptedBase := math.max(nz(cur.acceptedBase, pLo), pLo)
+    // failed attempt: approached but closed back below ceiling without trigger
+    if (cur.state == BJState.ARMED or cur.state == BJState.NEAR_IGNITION) and na(cur.firstTriggerBar) and
+       not na(cur.frozenCeiling) and close < cur.frozenCeiling - i_retainTolAtr * atr14
+        cur.failedAttempt := true
+
+    // ---- Hard Episode Boundary (§11.2): ONLY the complete failure package --
+    if newState == BJState.FAILURE and cur.alive
+        failureTransition := true
+        failedEpisodeId   := cur.id
+        cur.alive := false
+        cur.state := BJState.FAILURE
+        array.set(episodes, array.size(episodes) - 1, cur)
+        nextEpisodeId += 1
+        cur := EpisodeRec.new(nextEpisodeId, bar_index, BJState.OBSERVATION, na, na, na, na, na, na, na, 0, na, na, na, false, true)
+        array.push(episodes, cur)
+        candCeiling := na
+        candFloor := na
+        ceilTests := 0
+        lastPullDepth := na
+        pullShrink := false
+        lastCeilBar := na
+        lastCeilLowBar := na
+        lowSinceTest := na
+        lowSinceAnchor := na
+        prevCommittedState := BJState.FAILURE
+    else
+        cur.state := newState
+        array.set(episodes, array.size(episodes) - 1, cur)
+        prevCommittedState := committedBefore
+
+// ---- transition flags (from committed prev state — no [] on UDT fields) -----
+BJState stNow  = cur.state
+BJState stPrev = prevCommittedState
+bool armedNow  = confirmed and stNow == BJState.ARMED           and stPrev != BJState.ARMED
+bool rearmNow  = confirmed and stNow == BJState.ARMED_ROTATION  and stPrev != BJState.ARMED_ROTATION
+bool nearNow   = confirmed and stNow == BJState.NEAR_IGNITION   and stPrev != BJState.NEAR_IGNITION
+bool firstLive = confirmed and stNow == BJState.LIVE_IGNITION   and stPrev != BJState.LIVE_IGNITION
+bool failNow   = confirmed and failureTransition
+bool secondNow = confirmed and cur.secondaryCount > 0 and cur.lastSecondaryBar == bar_index
+bool stateChanged = armedNow or rearmNow or nearNow or firstLive or failNow or (confirmed and stNow != stPrev)
+
+// ============================================================================
+// 11. R7 PARALLEL DISCOVERY — six raw families, 24+24 windows
+//     (DISCOVERY_FAMILY_DEFINITION_ID = R5_EXACT_RELATIONAL_V1)
+//     WATCH only · parallel · non-actionable · no hidden Canonical gates.
+// ============================================================================
+
+int  W     = 24
+bool winOK = bar_index >= 2 * W + 1 and (na(barsAfterGap) or barsAfterGap > 2 * W)
+
+float wHighMaxPrev = ta.highest(high[W], W)
+float qvMaxPrev    = ta.highest(quoteProxy[1], W)
+float volMaxPrev   = ta.highest(volume[1], W)
+
+// F1 PROGRESSIVE_OI_BUILD — verified OI required
+bool f1 = false
+if winOK and oiAvail
+    int ups = 0
+    int dns = 0
+    for k = 0 to W - 1
+        if not na(oiRaw[k]) and not na(oiRaw[k+1])
+            ups += oiRaw[k] > oiRaw[k+1] ? 1 : 0
+            dns += oiRaw[k] < oiRaw[k+1] ? 1 : 0
+    f1 := oiRaw > oiRaw[W] and ups > dns and close >= close[W]
+
+// F2 SELL_ABSORPTION_SHORT_INVENTORY — needs Global L/S + Taker → UNAVAILABLE in Pine (disclosed, not fabricated)
+// F3 SPOT_LED_STEALTH_ACCUMULATION — needs Spot Trades + Top layers → UNAVAILABLE in Pine (disclosed)
+bool f2 = false
+bool f3 = false
+
+// F4 PRICE_LED_OI_LAGGING_SQUEEZE — price + verified OI
+bool f4 = winOK and oiAvail and close > close[W] and oiRaw <= oiRaw[W] and close > wHighMaxPrev
+
+// F5 POST_WASHOUT_RECLAIM — price only
+int  llOff = -ta.lowestbars(low, W)
+bool f5 = winOK and llOff > 0 and llOff < W - 1 and close > close[llOff + 1]
+
+// F6 SUDDEN_IGNITION_DISCONTINUITY — price + native volume leg
+bool f6 = winOK and close > ta.highest(high[1], W) and volume > volMaxPrev
+
+var bool f1Was = false
+var bool f4Was = false
+var bool f5Was = false
+var bool f6Was = false
+bool f1New = confirmed and f1 and not f1Was
+bool f4New = confirmed and f4 and not f4Was
+bool f5New = confirmed and f5 and not f5Was
+bool f6New = confirmed and f6 and not f6Was
+if confirmed
+    f1Was := f1
+    f4Was := f4
+    f5Was := f5
+    f6Was := f6
+
+// N1/N2 Tribunal families — EXACT needs positioning/taker (UNOBSERVED in Pine).
+// Clearly-labelled PRICE-ONLY PROXIES; never promoted to EXACT (§0.14 audits).
+bool  quietExec = baseReady and volX < 1.0
+float rngNow24  = ta.highest(high, W) - ta.lowest(low, W)
+bool  compress  = baseReady and rngNow24 < baseRng * W * 0.9
+bool  n1Proxy   = compress and quietExec and retentionOK                                  // QUIET_COMPRESSION_PROXY
+bool  n2Proxy   = epochActive and retentionOK and pulsesA >= 1 and stNow == BJState.ARMED_ROTATION  // SELL_RECLAIM_PRICE_PROXY
+
+// ============================================================================
+// 12. NO_CHASE (P59) — entry-location warning; NEVER erases structural state
+// ============================================================================
+
+bool noChase = not na(cur.acceptedBase) and (close - cur.acceptedBase) > i_noChaseAtr * atr14 and retentionOK
+
+// ============================================================================
+// 13. VALIDATION TIER (honesty gate, plan §1)
+// ============================================================================
+
+BJTier tier = not baseReady ? BJTier.INSUFFICIENT : oiAvail ? BJTier.CORE_PARTIAL : BJTier.STRUCTURAL_PROXY
+string missingFam = (oiAvail ? "" : "OI,") + "TRADES,NATIVE_QUOTE_VOLUME,TAKER,GLOBAL_LS,TOP_ACCOUNTS_LS,TOP_POSITIONS_LS,FUNDING" + (spotAvail ? "" : ",SPOT")
+
+// ============================================================================
+// 14. DRAWING — pooled, capped, history-preserving (plan §4/§15)
+// ============================================================================
+
+var array<label> lblPool = array.new<label>()
+f_lbl(label l) =>
+    array.push(lblPool, l)
+    if array.size(lblPool) > i_histEvents
+        label.delete(array.shift(lblPool))
+
+bool showAn = i_mode != BJUi.CLEAN
+
+var line ceilLn  = na
+var line contLn  = na
+var line floorLn = na
+// Time-based coordinates preserve the ORIGINAL event anchors at any age.
+int displayBarMs = not na(time_close) and time_close > time ? time_close - time : math.max(1, chartSeconds) * 1000
+int rightTime10 = time + 10 * displayBarMs
+int rightTime5  = time + 5 * displayBarMs
+if barstate.islast
+    if na(cur.frozenCeiling) and not na(ceilLn)
+        line.delete(ceilLn)
+        ceilLn := na
+    if na(cur.contCeiling) and not na(contLn)
+        line.delete(contLn)
+        contLn := na
+    if na(cur.protectedFloor) and not na(floorLn)
+        line.delete(floorLn)
+        floorLn := na
+    if not na(cur.frozenCeiling) and not na(cur.armedTime)
+        if na(ceilLn)
+            ceilLn := line.new(cur.armedTime, cur.frozenCeiling, rightTime10, cur.frozenCeiling, xloc = xloc.bar_time, color = color.yellow, width = 2)
+        else
+            line.set_xy1(ceilLn, cur.armedTime, cur.frozenCeiling)
+            line.set_xy2(ceilLn, rightTime10, cur.frozenCeiling)
+    if not na(cur.contCeiling) and not na(cur.firstTriggerTime)
+        if na(contLn)
+            contLn := line.new(cur.firstTriggerTime, cur.contCeiling, rightTime10, cur.contCeiling, xloc = xloc.bar_time, color = color.orange, style = line.style_dashed, width = 1)
+        else
+            line.set_xy1(contLn, cur.firstTriggerTime, cur.contCeiling)
+            line.set_xy2(contLn, rightTime10, cur.contCeiling)
+    if not na(cur.protectedFloor) and not na(cur.armedTime)
+        if na(floorLn)
+            floorLn := line.new(cur.armedTime, cur.protectedFloor, rightTime10, cur.protectedFloor, xloc = xloc.bar_time, color = color.red, width = 2)
+        else
+            line.set_xy1(floorLn, cur.armedTime, cur.protectedFloor)
+            line.set_xy2(floorLn, rightTime10, cur.protectedFloor)
+
+// ============================================================================
+// DZIE — independent of R7 campaign decisions. One immutable zone per epoch.
+// All geometry is knowable at the cluster confirmation close. No retroactive
+// origin. A zone is not a visible limit order, and a touch is not consumption.
+// ============================================================================
+enum DZState
+    NEW = "NEW / UNRESOLVED"
+    APPROACH = "APPROACH"
+    PRESSURE = "UNDER PRESSURE"
+    WEAK = "WEAKENING"
+    PROBE = "BOUNDARY PROBE"
+    PENDING = "BREAK PENDING"
+    ACCEPTED = "GEOMETRIC SIDE ACCEPTED"
+    BROKEN = "GEOMETRIC ROLE INVALIDATED"
+    REJECTED = "BREAK REJECTED"
+    HOLD = "RETEST HELD"
+    RECOVERED = "ROLE RECOVERED"
+    FLIPPED = "GEOMETRIC ROLE FLIP"
+    AWAY = "AWAY / UNTESTED"
+
+// Fixed research measurement, not a trading signal. Old role is immutable.
+type DZResponseAudit
+    int interactionId
+    int startBar
+    int startTime
+    int role
+    float anchor
+    float unit
+    string status = "PENDING"
+    int elapsed = 0
+    float move = 0.0
+    float mfe = 0.0
+    float mae = 0.0
+    int resultTime = na
+
+// RC6 compiler compatibility: separate research state from the core constructor.
+type DZSequenceState
+    // RC6: independent support contact, frozen anchors and time. Not a promotion gate.
+    int n2Seen = na
+    int n2Id = na
+    int n2At = na
+    int n2Time = na
+    float n2Unit = na
+    float n2Reference = na
+    float n2MinPressureClose = na
+    bool n2Protected = false
+    bool n2Higher = false
+    bool n2Lost = false
+    bool n2Hold = false
+    bool n2Renew = false
+    int n2Pressure = 0
+    int n2HoldPressure = 0
+    int n2HoldFlow = 0
+    int n2Bars = 0
+    int n2HoldAt = na
+    int n2RenewAt = na
+    int n2HoldTime = na
+    int n2RenewTime = na
+    float n2OiMin = na
+    float n2OiMax = na
+    int n2FlowBars = 0
+    int n2OiBars = 0
+    float n2OiFirst = na
+    float n2OiLast = na
+    float n2OiChange = na
+    float n2Damage = na
+    string n2Status = "NO CONTACT"
+    int n2Skipped = 0
+    int n2LossAt = na
+    int n2LossTime = na
+    int n2LossEpisodes = 0
+    bool n2Below = false
+    int n2ReclaimAt = na
+    int n2ReclaimTime = na
+    int n2ReclaimCloses = 0
+    float n2OiLoss = na
+    float n2OiReclaim = na
+    float n2OiHold = na
+    float n2OiRenew = na
+    float n2OiPressurePct = na
+    float n2OiRecoveryPct = na
+    float n2OiHoldPct = na
+    float n2OiRenewPct = na
+    string n2Path = "DIRECT / UNRESOLVED"
+    DZResponseAudit auditN2 = na
+
+type DZRecord
+    int epochId
+    int bornBar
+    int bornTime
+    float top
+    float bottom
+    float birthAtr
+    int acceptedSide = 0 // +1 support context; -1 resistance context; 0 unknown
+    int candidateSide = 0
+    int candidateCount = 0
+    int acceptedAt = na
+    int firstSide = 0
+    bool needsRetest = false
+    bool roleFlipped = false
+    bool recoveryPending = false
+    bool wasTouch = false
+    bool retestInProgress = false
+    int visits = 0
+    int pressureRun = 0
+    float penetration = 0.0 // geometric depth, never claimed liquidity consumed
+    DZState state
+    string reason = "Awaiting closed-bar evidence"
+    // Independent raw anchor evidence packet (§8/8.1). Geometry is not Canonical activation.
+    float preAnchor = na
+    float lowAnchor = na
+    float clusterCeiling = na
+    float activationCeiling = na
+    int episodeId = na
+    int activationAt = na
+    float priorPeak = na
+    float minLow = na
+    float maxPullATR = 0.0
+    int belowPre = 0
+    int belowLow = 0
+    string cp3 = "WAIT"
+    string cp6 = "WAIT"
+    string cp12 = "WAIT"
+    int lossAt = na
+    int failedReclaimAt = na
+    int reclaimAt = na
+    int lastReclaimBars = na
+    bool recovered = false
+    bool gap = false
+    int defenseAt = na
+    int lastPulseAt = na
+    int ceilingTests = 0
+    int lastTestAt = na
+    bool separated = false
+    float pullLow = na
+    float prevPull = na
+    bool shrinking = false
+    string structural = "NEW_PROXY"
+    string anchorReason = "No post-cluster evidence"
+    int structuralAt = na
+    int lastObservedAt = na
+    int interactionId = 0
+    int interactionAt = na
+    int interactionRole = 0
+    bool contacted = false
+    string incoming = "UNOBSERVED"
+    string defense = "UNPROVEN"
+    string forecast = "UNASSESSED"
+    string frozenForecast = "NONE"
+    int forecastAt = na
+    string zoneOI = "UNOBSERVED"
+    string zoneSpot = "UNOBSERVED"
+    float oiAnchor = na
+    bool oiResetSeen = false
+    int oiResetAt = na
+    int priorAcceptAt = na
+    int lastDefenseAt = na
+    int roleDefenseAt = na
+    int roleDefenseInteraction = na
+    float roleExitATR = na
+    bool roleExitShrinks = false
+    bool interactionDone = false
+    bool oiAtAcceptRetained = false
+    float higherBase = na
+    int higherBaseAt = na
+    // Last FIRST encounter snapshot, immutable within each interaction ID.
+    // All fields measured at encounter close, never used as a pre-contact forecast.
+    int encounterSnapshotId = na
+    int encounterSnapshotTime = na
+    int encounterSnapshotRole = 0
+    string encounterKind = "NONE"
+    string encounterCloseState = "NONE"
+    float encounterWidthATR = na
+    float encounterCloseDepth = na
+    float encounterWickDepth = na
+    float encounterAdverseATR = na
+    float encounterLtfAgainst = na
+    float encounterRelativeVol = na
+    float encounterOiLagPct = na
+    string encounterFlowResponse = "UNOBSERVED"
+    // Independent slots. A pending measurement cannot be overwritten by a later encounter.
+    DZResponseAudit auditPre = na
+    DZResponseAudit auditContact = na
+    DZResponseAudit auditSequence = na
+    int auditContactSeen = na
+    int auditSkippedPre = 0
+    int auditSkippedContact = 0
+    int auditSkippedSequence = 0
+    DZSequenceState sequenceState = na
+    box drawing = na
+    box guideB = na // Secondary display object only; no analytical use.
+
+// Intrabar volume signed by price direction (NOT Binance taker delta).
+// Flat intrabars are neutral rather than fabricated buy/sell classifications.
+// Reject insufficient coverage or material disagreement with chart volume.
+// Select an exact divisor for fixed-duration bars, targeting <=30 intrabars.
+// Runs once per script load (a timeframe change restarts the script).
+f_autoDivisor(int units) =>
+    int chosen = 1
+    int start = math.max(1, int(math.ceil(units / 30.0)))
+    int stop = int(math.floor(units / 2.0))
+    if start <= stop
+        for candidate = start to stop
+            if units % candidate == 0
+                chosen := candidate
+                break
+    chosen
+
+f_autoLtf() =>
+    string result = "1"
+    if timeframe.ismonthly
+        result := timeframe.multiplier > 1 ? "1M" : "1D"
+    else if timeframe.isweekly
+        result := timeframe.multiplier > 1 ? str.tostring(f_autoDivisor(timeframe.multiplier)) + "W" : "1D"
+    else if timeframe.isdaily
+        result := timeframe.multiplier > 1 ? str.tostring(f_autoDivisor(timeframe.multiplier)) + "D" : "60"
+    else if timeframe.isminutes and chartSeconds >= 120
+        result := str.tostring(f_autoDivisor(timeframe.multiplier))
+    else if timeframe.isminutes and chartSeconds == 60
+        result := "15S"
+    else if timeframe.isseconds
+        result := chartSeconds > 15 and chartSeconds % 15 == 0 ? "15S" : chartSeconds > 5 and chartSeconds % 5 == 0 ? "5S" : "1S"
+    result
+
+var string dzLtf = dzAutoLtf ? f_autoLtf() : dzManualLtf
+int dzLtfSeconds = str.endswith(dzLtf, "T") ? 0 : timeframe.in_seconds(dzLtf)
+// Monthly subintervals are counted by calendar months, including manual nM choices.
+bool dzMonthIntrabars = timeframe.ismonthly and str.endswith(dzLtf, "M")
+float dzLtfMonths = dzMonthIntrabars ? str.tonumber(str.replace(dzLtf, "M", "")) : na
+float dzNominalRatio = dzMonthIntrabars and dzLtfMonths > 0 ? timeframe.multiplier / dzLtfMonths : dzLtfSeconds > 0 ? chartSeconds / float(dzLtfSeconds) : na
+// Prevent expensive requests, unsupported seconds plans, same/higher TF requests.
+bool dzLtfValid = dzEnabled and decisionTF and dzUseLtf and not na(dzLtfSeconds) and dzLtfSeconds > 0 and dzLtfSeconds < chartSeconds and (dzAllowSeconds or dzLtfSeconds >= 60) and not na(dzNominalRatio) and dzNominalRatio <= 60
+float dzSigned = na
+float dzCoverage = na
+if dzLtfValid
+    // Sum precomputed intrabar terms using built-ins, not a Pine loop.
+    // Invalid flags are never na: any invalid intrabar invalidates the whole sample.
+    [dzV, dzSignedV, dzBad] = request.security_lower_tf(chartSymbol, dzLtf, [volume, volume * math.sign(close - open), na(volume) or na(open) or na(close) or volume < 0 ? 1 : 0], ignore_invalid_symbol = true, ignore_invalid_timeframe = true, calc_bars_count = 30000)
+    int dzN = array.size(dzV)
+    // Use actual calendar duration for day/week/month; monthly sub-bars count by months.
+    float dzExpected = dzMonthIntrabars ? dzNominalRatio : not na(time_close) and time_close > time ? (time_close - time) / (1000.0 * dzLtfSeconds) : dzNominalRatio
+    dzCoverage := dzExpected > 0 ? math.min(1.0, dzN / dzExpected) : na
+    if dzN > 0 and dzN <= 60 and dzCoverage >= dzMinCoverage and not na(volume) and volume > 0
+        bool dvValid = array.sum(dzBad) == 0
+        float dvTotal = array.sum(dzV)
+        float dvSigned = array.sum(dzSignedV)
+        if dvValid and dvTotal > 0 and math.abs(dvTotal / volume - 1.0) <= dzMaxVolumeMismatch
+            dzSigned := dvSigned / dvTotal
+
+float dzPriorATR = atr14[1]
+float dzProgress = not na(dzPriorATR) and dzPriorATR > 0 ? (close - close[1]) / dzPriorATR : na
+bool dzHighVolume = baseReady and not na(volX) and volX >= dzVolMult
+bool dzFlowObserved = not na(dzSigned)
+bool dzBuyAbsProxy = dzHighVolume and dzFlowObserved and dzSigned <= -dzDeltaMin and dzProgress >= dzAbsATR
+bool dzSellAbsProxy = dzHighVolume and dzFlowObserved and dzSigned >= dzDeltaMin and dzProgress <= -dzAbsATR
+
+// §8/8.1 independent anchor packet. Closed bars only, measured against frozen
+// raw anchors. The display band is not the definition of structural base loss.
+bool dzDecisionTF = decisionTF
+float dzSpotMove = na
+bool dzSpotAligned = false
+if dzEnabled and decisionTF and i_useSpot and i_spotTicker != ""
+    [spT, spPrevT, spC, spPrevC] = request.security(i_spotTicker, timeframe.period, [time_close, time_close[1], close, close[1]], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 1002)
+    dzSpotAligned := not na(spT) and not na(spPrevT) and spT == time_close and spPrevT == time_close[1] and not na(spC) and not na(spPrevC) and spPrevC > 0
+    dzSpotMove := dzSpotAligned ? (spC / spPrevC - 1.0) * 100.0 : na
+float dzOiPct = oiPair ? oiDelta / oiRaw[1] * 100.0 : na
+int dzOiTime = oiPair ? oiSampleTime : na
+bool dzGapNow = chartGap
+// All series are computed globally each bar. Signed-volume proxy, not taker sell.
+float n2SellProxy = dzN2Observe and dzFlowObserved and not na(volume) and volume > 0 ? volume * (1.0 - dzSigned) / 2.0 : na
+float n2SellMedian = ta.median(n2SellProxy[1], 24)
+float n2PriorValid = math.sum(not na(n2SellProxy[1]) and not dzGapNow[1] ? 1.0 : 0.0, 24)
+bool n2FlowValid = not na(n2SellProxy) and not na(n2PriorValid) and n2PriorValid == 24 and not na(n2SellMedian) and n2SellMedian > 0
+bool n2SellPressure = n2FlowValid and dzSigned <= -0.10 and n2SellProxy >= 1.25 * n2SellMedian
+float n2PriorMin = ta.lowest(low[1], 3)
+bool n2PriorContinuous = bar_index >= 3 and not dzGapNow and not dzGapNow[1] and not dzGapNow[2]
+
+// RC3 outcome observer. It measures subsequent CLOSES, never wick barriers.
+// Functions are called only by the existing confirmed decision-bar block.
+f_dzAuditEmit(DZRecord z, DZResponseAudit a, string stage, string action) =>
+    if dzAuditLogging and i_mode == BJUi.FORENSIC
+        string record = "DZIE_RC6|" + action + "|" + syminfo.tickerid + "|" + timeframe.period + "|epoch=" + str.tostring(z.epochId) + "|interaction=" + str.tostring(a.interactionId) + "|stage=" + stage + "|role=" + str.tostring(a.role) + "|start_ms=" + str.tostring(a.startTime) + "|end_ms=" + str.tostring(a.resultTime) + "|close=" + str.tostring(a.anchor, format.mintick) + "|prior_atr=" + str.tostring(a.unit, "#.##########") + "|status=" + a.status + "|bars=" + str.tostring(a.elapsed) + "|move_atr=" + str.tostring(a.move, "#.####") + "|mfe=" + str.tostring(a.mfe, "#.####") + "|mae=" + str.tostring(a.mae, "#.####")
+        log.info(record)
+    a.status
+
+f_dzAuditSkip(DZRecord z, int id, int role, string stage) =>
+    if dzAuditLogging and i_mode == BJUi.FORENSIC
+        log.info("DZIE_RC6|SKIP_SLOT_BUSY|" + syminfo.tickerid + "|" + timeframe.period + "|epoch=" + str.tostring(z.epochId) + "|interaction=" + str.tostring(id) + "|stage=" + stage + "|role=" + str.tostring(role) + "|close_ms=" + str.tostring(time_close))
+    true
+
+f_dzAuditCanStart(DZResponseAudit a) =>
+    na(a) or a.status != "PENDING"
+
+f_dzAuditNew(DZRecord z, int id, int role, string stage) =>
+    DZResponseAudit a = DZResponseAudit.new(id, bar_index, time_close, role, close, dzPriorATR)
+    if na(dzPriorATR) or dzPriorATR <= 0 or na(close) or role == 0
+        a.status := "UNOBSERVED_NO_ATR_OR_ROLE"
+        a.resultTime := time_close
+    f_dzAuditEmit(z, a, stage, "START")
+    if a.status != "PENDING"
+        f_dzAuditEmit(z, a, stage, "END")
+    a
+
+f_dzAuditAdvance(DZRecord z, DZResponseAudit a, string stage) =>
+    if not na(a) and a.status == "PENDING" and bar_index > a.startBar
+        if z.gap or dzGapNow or na(close)
+            a.status := "CENSORED_GAP"
+            a.resultTime := time_close
+        else
+            a.elapsed := bar_index - a.startBar
+            a.move := a.role * (close - a.anchor) / a.unit
+            a.mfe := math.max(a.mfe, a.move)
+            a.mae := math.min(a.mae, a.move)
+            // Barrier takes precedence over timeout on bar 8.
+            a.status := a.move >= 1.0 ? "FAVORABLE_1ATR" : a.move <= -1.0 ? "ADVERSE_1ATR" : a.elapsed >= 8 ? "UNRESOLVED_8B" : "PENDING"
+            if a.status != "PENDING"
+                a.resultTime := time_close
+        if a.status != "PENDING"
+            f_dzAuditEmit(z, a, stage, "END")
+    not na(a)
+
+f_dzAuditStep(DZRecord z) =>
+    f_dzAuditAdvance(z, z.auditPre, "PRE")
+    f_dzAuditAdvance(z, z.auditContact, "CONTACT")
+    f_dzAuditAdvance(z, z.auditSequence, "SEQUENCE")
+    // The contact endpoint must still be unresolved AFTER the second following close.
+    // Use its frozen role/id, even when the geometric role changed in the meantime.
+    if not z.gap and not dzGapNow and not na(z.auditContact) and z.auditContact.status == "PENDING" and bar_index == z.auditContact.startBar + 2
+        if f_dzAuditCanStart(z.auditSequence)
+            z.auditSequence := f_dzAuditNew(z, z.auditContact.interactionId, z.auditContact.role, "SEQUENCE")
+        else
+            z.auditSkippedSequence += 1
+            f_dzAuditSkip(z, z.auditContact.interactionId, z.auditContact.role, "SEQUENCE")
+    true
+
+// RC6 closes the observer, never a structural campaign. No pressure gate on
+// the decision clock: controls and sequence have the same price/renewal landmark.
+f_rc6Pct(float a, float b, bool complete) =>
+    complete and not na(a) and not na(b) and a > 0 and b > 0 ? (b / a - 1.0) * 100.0 : na
+
+f_dzN2Finish(DZRecord z, string status, bool landmark) =>
+    DZSequenceState seq = z.sequenceState
+    seq.n2Status := status
+    seq.n2OiChange := seq.n2OiBars == seq.n2Bars and not na(seq.n2OiFirst) and seq.n2OiFirst > 0 and not na(seq.n2OiLast) ? (seq.n2OiLast / seq.n2OiFirst - 1.0) * 100.0 : na
+    bool complete = seq.n2OiBars == seq.n2Bars and seq.n2Bars > 0
+    seq.n2OiPressurePct := f_rc6Pct(seq.n2OiFirst, seq.n2Lost ? seq.n2OiLoss : seq.n2OiHold, complete)
+    seq.n2OiRecoveryPct := seq.n2Lost ? f_rc6Pct(seq.n2OiLoss, seq.n2OiReclaim, complete) : na
+    seq.n2OiHoldPct := seq.n2Lost ? f_rc6Pct(seq.n2OiReclaim, seq.n2OiHold, complete) : na
+    seq.n2OiRenewPct := f_rc6Pct(seq.n2OiHold, seq.n2OiRenew, complete)
+    if landmark and dzAuditEnabled
+        seq.auditN2 := f_dzAuditNew(z, seq.n2Id, 1, "N2_EVENT_LANDMARK")
+    if dzAuditLogging and i_mode == BJUi.FORENSIC
+        log.info("DZIE_RC6|PATH|" + syminfo.tickerid + "|epoch=" + str.tostring(z.epochId) + "|origin_interaction=" + str.tostring(seq.n2Id) + "|current_interaction=" + str.tostring(z.interactionId) + "|path=" + seq.n2Path + "|loss_ms=" + str.tostring(seq.n2LossTime) + "|reclaim_ms=" + str.tostring(seq.n2ReclaimTime) + "|loss_episodes=" + str.tostring(seq.n2LossEpisodes) + "|oi_lagged=true|oi_complete=" + str.tostring(complete) + "|oi_pressure_pct=" + str.tostring(seq.n2OiPressurePct) + "|oi_recovery_pct=" + str.tostring(seq.n2OiRecoveryPct) + "|oi_hold_pct=" + str.tostring(seq.n2OiHoldPct) + "|oi_renew_pct=" + str.tostring(seq.n2OiRenewPct))
+    if dzAuditLogging and i_mode == BJUi.FORENSIC
+        log.info("DZIE_RC6|N2_END|" + syminfo.tickerid + "|epoch=" + str.tostring(z.epochId) + "|interaction=" + str.tostring(seq.n2Id) + "|contact_ms=" + str.tostring(seq.n2Time) + "|terminal_ms=" + str.tostring(time_close) + "|bars=" + str.tostring(seq.n2Bars) + "|protected_proxy=" + str.tostring(seq.n2Protected) + "|higher_proxy=" + str.tostring(seq.n2Higher) + "|pressure_before_hold=" + str.tostring(seq.n2HoldPressure) + "|flow_before_hold=" + str.tostring(seq.n2HoldFlow) + "|hold_bar=" + str.tostring(seq.n2HoldAt) + "|renew_bar=" + str.tostring(seq.n2RenewAt) + "|hold_ms=" + str.tostring(seq.n2HoldTime) + "|renew_ms=" + str.tostring(seq.n2RenewTime) + "|oi_min=" + str.tostring(seq.n2OiMin) + "|oi_max=" + str.tostring(seq.n2OiMax) + "|damage_atr=" + str.tostring(seq.n2Damage) + "|oi_bars=" + str.tostring(seq.n2OiBars) + "|oi_net_pct=" + str.tostring(seq.n2OiChange) + "|status=" + status)
+    seq.n2At := na
+    true
+
+f_dzN2Step(DZRecord z) =>
+    DZSequenceState seq = z.sequenceState
+    f_dzAuditAdvance(z, seq.auditN2, "N2_EVENT_LANDMARK")
+    if not na(seq.n2At)
+        if z.gap or dzGapNow
+            f_dzN2Finish(z, "CENSORED_GAP", false)
+        // A raw-loss recovery follows the frozen zone lineage, not a new interaction.
+        // Before raw loss, a new interaction or role change still censors the direct path.
+        else if not seq.n2Lost and (z.interactionId != seq.n2Id or z.acceptedSide != 1)
+            f_dzN2Finish(z, "CENSORED_NEW_INTERACTION_OR_ROLE", false)
+    if dzN2Observe and not z.gap and not dzGapNow
+        bool newContact = z.encounterSnapshotTime == time_close and z.encounterSnapshotRole == 1 and z.encounterKind == "FIRST_TOUCH" and z.contacted and close >= z.bottom and (na(seq.n2Seen) or seq.n2Seen != z.interactionId)
+        if newContact
+            seq.n2Seen := z.interactionId
+            if not na(seq.n2At) or not f_dzAuditCanStart(seq.auditN2)
+                seq.n2Skipped += 1
+                f_dzAuditSkip(z, z.interactionId, 1, "N2_EVENT_LANDMARK")
+            else if n2PriorContinuous and not na(dzPriorATR) and dzPriorATR > 0 and not na(n2PriorMin)
+                seq.n2Id := z.interactionId
+                seq.n2At := bar_index
+                seq.n2Time := time_close
+                seq.n2Unit := dzPriorATR
+                seq.n2Reference := close[1]
+                seq.n2MinPressureClose := close
+                seq.n2Protected := n2PriorMin >= z.lowAnchor - 0.25 * seq.n2Unit and close[1] >= math.max(z.preAnchor, z.lowAnchor) and na(z.lossAt)
+                seq.n2Higher := not na(z.higherBase) and z.higherBase > z.lowAnchor and n2PriorMin >= z.higherBase - 0.10 * seq.n2Unit
+                seq.n2Lost := false
+                seq.n2LossAt := na
+                seq.n2LossTime := na
+                seq.n2LossEpisodes := 0
+                seq.n2Below := false
+                seq.n2ReclaimAt := na
+                seq.n2ReclaimTime := na
+                seq.n2ReclaimCloses := 0
+                seq.n2OiLoss := na
+                seq.n2OiReclaim := na
+                seq.n2OiHold := na
+                seq.n2OiRenew := na
+                seq.n2OiPressurePct := na
+                seq.n2OiRecoveryPct := na
+                seq.n2OiHoldPct := na
+                seq.n2OiRenewPct := na
+                seq.n2Path := "DIRECT / UNRESOLVED"
+                seq.n2Hold := false
+                seq.n2Renew := false
+                seq.n2Pressure := 0
+                seq.n2FlowBars := 0
+                seq.n2HoldPressure := 0
+                seq.n2HoldFlow := 0
+                seq.n2Bars := 0
+                seq.n2HoldAt := na
+                seq.n2RenewAt := na
+                seq.n2HoldTime := na
+                seq.n2RenewTime := na
+                seq.n2OiMin := na
+                seq.n2OiMax := na
+                seq.n2OiBars := 0
+                seq.n2OiFirst := na
+                seq.n2OiLast := na
+                seq.n2OiChange := na
+                seq.n2Damage := na
+                seq.n2Status := "OBSERVING_CONTACT"
+                if not seq.n2Protected
+                    f_dzN2Finish(z, "UNPROTECTED_AT_CONTACT_PROXY", false)
+            else
+                seq.n2Skipped += 1
+                f_dzAuditSkip(z, z.interactionId, 1, "N2_NO_WARMUP")
+        if not na(seq.n2At)
+            int lag = bar_index - seq.n2At
+            seq.n2Bars += 1
+            if oiAvail
+                seq.n2OiBars += 1
+                if lag == 0
+                    seq.n2OiFirst := oiRaw
+                seq.n2OiLast := oiRaw
+                seq.n2OiMin := na(seq.n2OiMin) ? oiRaw : math.min(seq.n2OiMin, oiRaw)
+                seq.n2OiMax := na(seq.n2OiMax) ? oiRaw : math.max(seq.n2OiMax, oiRaw)
+            seq.n2Damage := math.max(0.0, (seq.n2Reference - seq.n2MinPressureClose) / seq.n2Unit)
+            float threshold = math.max(z.preAnchor, z.lowAnchor)
+            if close < z.lowAnchor
+                if not seq.n2Lost
+                    seq.n2LossAt := bar_index
+                    seq.n2LossTime := time_close
+                    seq.n2OiLoss := oiAvail ? oiRaw : na
+                if not seq.n2Below
+                    seq.n2LossEpisodes += 1
+                seq.n2Lost := true
+                seq.n2Below := true
+                seq.n2Path := "RAW_LOSS / RECOVERY_RESEARCH"
+                seq.n2ReclaimCloses := 0
+                seq.n2ReclaimAt := na
+                seq.n2ReclaimTime := na
+                seq.n2OiReclaim := na
+                seq.n2Hold := false
+                seq.n2HoldAt := na
+                seq.n2HoldTime := na
+                seq.n2OiHold := na
+                seq.n2Status := "RAW_LOSS / AWAIT_RECLAIM_NOT_FAILURE"
+            else if seq.n2Lost
+                seq.n2Below := false
+                if close >= threshold
+                    if seq.n2ReclaimCloses == 0
+                        seq.n2ReclaimAt := bar_index
+                        seq.n2ReclaimTime := time_close
+                        seq.n2OiReclaim := oiAvail ? oiRaw : na
+                    seq.n2ReclaimCloses += 1
+                    if seq.n2ReclaimCloses == 2
+                        seq.n2Hold := true
+                        seq.n2HoldAt := bar_index
+                        seq.n2HoldTime := time_close
+                        seq.n2OiHold := oiAvail ? oiRaw : na
+                        seq.n2HoldPressure := seq.n2Pressure
+                        seq.n2HoldFlow := seq.n2FlowBars
+                else
+                    seq.n2ReclaimCloses := 0
+                    seq.n2ReclaimAt := na
+                    seq.n2ReclaimTime := na
+                    seq.n2OiReclaim := na
+                    seq.n2Hold := false
+                    seq.n2HoldAt := na
+                    seq.n2HoldTime := na
+                    seq.n2OiHold := na
+                if seq.n2Hold and not na(seq.n2HoldAt) and bar_index > seq.n2HoldAt and isPulse and close > close[1] and close >= threshold
+                    seq.n2Renew := true
+                    seq.n2RenewAt := bar_index
+                    seq.n2RenewTime := time_close
+                    seq.n2OiRenew := oiAvail ? oiRaw : na
+                    seq.n2Path := "RAW_LOSS_RECLAIM_RENEW_PROXY"
+                    f_dzN2Finish(z, "RECLAIM_RENEWAL_PROXY_NOT_P49_PROOF", true)
+                else
+                    seq.n2Status := seq.n2Hold ? "RECLAIM_HELD_AWAIT_RENEWAL_PROXY" : "RAW_LOSS / AWAIT_RECLAIM_NOT_FAILURE"
+            else
+                // Prior bar is independent hold. Snapshot excludes it from pressure counts.
+                bool commonLandmark = lag >= 3 and seq.n2Hold and seq.n2HoldAt == bar_index - 1 and seq.n2Damage <= 0.50 and isPulse and close > close[1] and close >= threshold
+                if commonLandmark
+                    seq.n2Renew := true
+                    seq.n2RenewAt := bar_index
+                    seq.n2RenewTime := time_close
+                    seq.n2OiRenew := oiAvail ? oiRaw : na
+                    bool flowComplete = seq.n2HoldFlow == lag - 1
+                    string verdict = not flowComplete ? "FLOW_UNOBSERVED_PRICE_LANDMARK" : seq.n2HoldPressure >= 2 ? "SELL_RESPONSE_SEQUENCE_PROXY" : "SAME_PRICE_LANDMARK_CONTROL_PROXY"
+                    seq.n2Path := "DIRECT_RETENTION_PROXY"
+                    f_dzN2Finish(z, verdict, true)
+                else
+                    seq.n2Hold := close >= threshold
+                    seq.n2HoldAt := seq.n2Hold ? bar_index : na
+                    seq.n2HoldTime := seq.n2Hold ? time_close : na
+                    seq.n2OiHold := seq.n2Hold and oiAvail ? oiRaw : na
+                    seq.n2HoldPressure := seq.n2Pressure
+                    seq.n2HoldFlow := seq.n2FlowBars
+                    seq.n2Status := seq.n2Pressure >= 2 ? (seq.n2Hold ? "RETENTION_AWAIT_RENEWAL_PROXY" : "SELL_PRESSURE_OBSERVED_PROXY") : "OBSERVING_PRESSURE_OR_CONTROL"
+            if not na(seq.n2At)
+                seq.n2MinPressureClose := math.min(seq.n2MinPressureClose, close)
+                seq.n2Damage := math.max(0.0, (seq.n2Reference - seq.n2MinPressureClose) / seq.n2Unit)
+                if n2FlowValid
+                    seq.n2FlowBars += 1
+                    if n2SellPressure
+                        seq.n2Pressure += 1
+                if lag >= dzN2Cap - 1
+                    f_dzN2Finish(z, seq.n2Lost ? "LOSS_UNRESOLVED_CAP_NOT_FAILURE" : "UNRESOLVED_OBSERVATION_CAP_NOT_FAILURE", false)
+    true
+
+// Snapshot at first observed interaction close. Width/close depth are geometric,
+// not order-book depth or consumed liquidity. Preserve unbounded signed depth:
+// <0 on approach side, 0 near edge, 1 far edge, >1 beyond far edge.
+f_dzEncounterSnapshot(DZRecord z, int role, bool jumped) =>
+    if na(z.encounterSnapshotId) or z.encounterSnapshotId != z.interactionId
+        float width = math.max(syminfo.mintick, z.top - z.bottom)
+        z.encounterSnapshotId := z.interactionId
+        z.encounterSnapshotTime := time_close
+        z.encounterSnapshotRole := role
+        z.encounterKind := jumped ? "JUMP_NO_OHLC_OVERLAP" : "FIRST_TOUCH"
+        z.encounterWidthATR := not na(dzPriorATR) and dzPriorATR > 0 ? width / dzPriorATR : na
+        z.encounterCloseDepth := role == 1 ? (z.top - close) / width : (close - z.bottom) / width
+        z.encounterWickDepth := role == 1 ? (z.top - low) / width : (high - z.bottom) / width
+        z.encounterAdverseATR := not na(dzProgress) ? -role * dzProgress : na
+        z.encounterLtfAgainst := dzFlowObserved ? -role * dzSigned : na
+        z.encounterRelativeVol := baseReady ? volX : na
+        z.encounterOiLagPct := dzOiPct
+        z.encounterCloseState := z.encounterCloseDepth > 1.0 ? "FAR EDGE EXCEEDED" : z.encounterCloseDepth < 0.0 ? "BACK ON APPROACH SIDE" : "CLOSED INSIDE BAND"
+        z.encounterFlowResponse := jumped ? "NO OVERLAP / NO ABSORPTION CLAIM" : not dzFlowObserved or na(dzProgress) ? "UNOBSERVED" : z.encounterLtfAgainst >= dzDeltaMin and z.encounterAdverseATR <= -dzAbsATR and dzHighVolume ? "ADVERSE LTF FLOW / OPPOSITE PRICE (PROXY)" : z.encounterLtfAgainst >= dzDeltaMin and z.encounterAdverseATR > 0 ? "ADVERSE LTF FLOW / ADVERSE PRICE (PROXY)" : "MIXED / NO RESPONSE PROOF"
+    z.encounterKind
+
+// D03/D05/D06: bounded, role-specific encounter. Assessment uses the
+// last committed defense evidence; no contact bar is called a pre-contact signal.
+f_dzInteraction(DZRecord z) =>
+    int role = z.acceptedSide
+    bool touch = low <= z.top and high >= z.bottom
+    // Entire candle beyond opposite boundary, prior close on approach side.
+    // A price jump is not evidence of traded volume inside the zone.
+    bool jumped = role == 1 ? close[1] >= z.top and high < z.bottom : role == -1 ? close[1] <= z.bottom and low > z.top : false
+    float nearWidth = nz(dzPriorATR, z.birthAtr) * dzNearATR
+    bool outside = role == 1 ? low > z.top : role == -1 ? high < z.bottom : false
+    bool near = role == 1 ? low <= z.top + nearWidth : role == -1 ? high >= z.bottom - nearWidth : false
+    bool adverse = role != 0 and not na(dzProgress) and role * dzProgress < 0
+    bool push = adverse and role * dzProgress <= -dzPushATR
+    bool flowAgainst = dzFlowObserved and role != 0 and role * dzSigned <= -dzDeltaMin
+    bool expired = not na(z.interactionAt) and bar_index - z.interactionAt >= dzEncounterBars
+    bool depart = not touch and outside and not near and (not z.contacted or z.interactionDone)
+    if expired or depart or role != z.interactionRole or z.gap
+        z.interactionAt := na
+        z.contacted := false
+        z.interactionDone := false
+        z.defenseAt := na
+        z.retestInProgress := false
+        z.forecast := "UNASSESSED"
+        z.forecastAt := na
+    // OI compares lagged sample to prior price evidence for this specific zone.
+    bool priorHeld = low[1] >= z.lowAnchor - 0.25 * z.birthAtr and close[1] >= z.lowAnchor and na(z.lossAt)
+    bool renewedPrior = not na(z.lastPulseAt) and bar_index - z.lastPulseAt <= i_clusterWinA
+    bool priorLost = close[1] < z.lowAnchor - i_retainTolAtr * z.birthAtr
+    BJOiPath op = f_oiContext(priorHeld, renewedPrior, priorLost)
+    if not oiPair or not priorHeld
+        z.oiResetSeen := false
+        z.oiAnchor := na
+        z.oiResetAt := na
+        z.oiAtAcceptRetained := false
+    if oiPair and priorHeld
+        if oiDelta < -oiNoise
+            z.oiResetSeen := true
+            z.oiResetAt := bar_index
+            z.oiAnchor := oiRaw
+        if z.oiResetSeen and not na(z.oiResetAt) and bar_index - z.oiResetAt > dzEncounterBars
+            z.oiResetSeen := false
+        if z.oiResetSeen and renewedPrior and not na(z.oiAnchor) and oiRaw > z.oiAnchor + oiNoise and oiDelta > oiNoise
+            op := BJOiPath.REBUILD
+            z.oiResetSeen := false
+        if z.oiAtAcceptRetained and not na(z.priorAcceptAt) and bar_index > z.priorAcceptAt and bar_index - z.priorAcceptAt <= dzEncounterBars and renewedPrior and oiDelta > oiNoise and op == BJOiPath.PROGRESSIVE
+            op := BJOiPath.CATCH_UP
+    z.zoneOI := str.tostring(op) + (oiPair ? " / LAGGED" : "")
+    z.zoneSpot := not dzSpotAligned ? "UNOBSERVED" : math.sign(dzSpotMove) == math.sign(close - close[1]) and dzSpotMove != 0 ? "ALIGNED_CONTEXT" : "MIXED/DIVERGENT_CONTEXT"
+    // R7 anchor defense is LONG structural context, not proof of resistance.
+    bool lossEvidence = z.structural == "PRICE_FAILED_RECLAIM" or z.structural == "BASE_LOSS_PENDING" or z.structural == "LOW_ANCHOR_PRESSURE"
+    bool priorDefense = (z.structural == "DEFENSE_HELD_PROXY" or z.structural == "RECLAIM_HELD_PROXY") and not na(z.lastDefenseAt) and bar_index - z.lastDefenseAt <= dzEncounterBars * 3
+    bool resistancePressure = role == -1 and z.structural == "CEILING_PRESSURE_PROXY" and math.abs(nz(z.activationCeiling, z.clusterCeiling) - z.top) <= z.birthAtr
+    bool priorGeometricDefense = not na(z.roleDefenseAt) and bar_index - z.roleDefenseAt <= dzEncounterBars * 3
+    z.defense := role == 1 and lossEvidence ? "WEAK_ANCHOR_PROXY" : resistancePressure ? "CEILING_PRESSURED_PROXY" : priorGeometricDefense and z.roleExitShrinks ? "SHRINKING_REJECTION_PROXY" : role == 1 and priorDefense and f_oiSupport(op) ? "RETAINED_WITH_OI_PARTIAL" : role == 1 and priorDefense ? "PRICE_DEFENSE_PROXY" : priorGeometricDefense ? "GEOMETRIC_DEFENSE_PROXY" : "UNPROVEN"
+    z.incoming := role == 0 or na(dzProgress) ? "UNOBSERVED" : push and (dzHighVolume or flowAgainst) ? "EXPANDING_ADVERSE_PROXY" : adverse ? "ADVERSE_PRICE" : "NO_ADVERSE_PROGRESS"
+    if not z.gap and role != 0 and na(z.interactionAt) and ((outside and near and adverse) or (touch and not z.wasTouch) or jumped)
+        z.interactionId += 1
+        z.interactionAt := bar_index
+        z.interactionRole := role
+        z.frozenForecast := "NONE"
+        z.interactionDone := false
+        // PRE starts at the initial closed, adverse approach outside the band.
+        if dzAuditEnabled and outside and near and adverse
+            if f_dzAuditCanStart(z.auditPre)
+                z.auditPre := f_dzAuditNew(z, z.interactionId, role, "PRE")
+            else
+                z.auditSkippedPre += 1
+                f_dzAuditSkip(z, z.interactionId, role, "PRE")
+    if not na(z.interactionAt) and not z.contacted and outside and near and adverse
+        // Qualitative competing evidence, no calibrated probability.
+        bool weak = z.defense == "WEAK_ANCHOR_PROXY" or z.defense == "CEILING_PRESSURED_PROXY" or z.defense == "SHRINKING_REJECTION_PROXY" or (role == 1 and op == BJOiPath.ADVERSE)
+        bool strong = z.defense == "RETAINED_WITH_OI_PARTIAL" or z.defense == "PRICE_DEFENSE_PROXY" or z.defense == "GEOMETRIC_DEFENSE_PROXY"
+        z.forecast := weak and push and (dzHighVolume or flowAgainst) ? "BREACH_RISK_PROXY" : strong and not weak and not push ? "DEFENSE_CONTEXT_PROXY" : "UNRESOLVED"
+        z.forecastAt := bar_index
+    if role != 0 and not na(z.interactionAt) and not z.contacted and (touch or jumped)
+        f_dzEncounterSnapshot(z, role, jumped)
+        if touch
+            if dzAuditEnabled and (na(z.auditContactSeen) or z.auditContactSeen != z.interactionId)
+                z.auditContactSeen := z.interactionId
+                if f_dzAuditCanStart(z.auditContact)
+                    z.auditContact := f_dzAuditNew(z, z.interactionId, role, "CONTACT")
+                else
+                    z.auditSkippedContact += 1
+                    f_dzAuditSkip(z, z.interactionId, role, "CONTACT")
+            z.contacted := true
+            z.frozenForecast := not na(z.forecastAt) and z.forecastAt < bar_index ? z.forecast : "NO_PRECONTACT_ASSESSMENT"
+        else
+            // Do not pass a jump into anchor-retest/defense logic as a touch.
+            z.interactionDone := true
+            z.frozenForecast := "JUMP_NO_OHLC_OVERLAP"
+    z.incoming
+
+f_dzAnchor(DZRecord z) =>
+    string old = z.structural
+    z.gap := z.gap or dzGapNow
+    if not z.gap
+        z.lastObservedAt := time_close
+        z.minLow := math.min(z.minLow, low)
+        z.maxPullATR := math.max(z.maxPullATR, math.max(0.0, z.priorPeak - low) / z.birthAtr)
+        z.priorPeak := math.max(z.priorPeak, high)
+        z.belowPre := close < z.preAnchor ? z.belowPre + 1 : 0
+        z.belowLow := close < z.lowAnchor ? z.belowLow + 1 : 0
+        bool a = close >= z.preAnchor - i_retainTolAtr * z.birthAtr
+        bool b = low >= z.lowAnchor - 0.25 * z.birthAtr
+        float lossLimit = z.lowAnchor - i_retainTolAtr * z.birthAtr
+        bool lost = close < lossLimit
+        bool rawBack = close >= math.max(z.preAnchor, z.lowAnchor)
+        if not na(pLo) and bar_index - i_pivotR > z.bornBar and pLo > z.lowAnchor and (na(z.higherBase) or pLo > z.higherBase) and low >= pLo and rawBack and na(z.lossAt) and isPulse and close > close[1]
+            z.higherBase := pLo
+            z.higherBaseAt := bar_index
+        int age = bar_index - z.bornBar
+        string cp = (a ? "A+" : "A-") + (b ? "/B+" : "/B-")
+        if age == 3
+            z.cp3 := cp
+        if age == 6
+            z.cp6 := cp
+        if age == 12
+            z.cp12 := cp
+        if isPulse
+            z.lastPulseAt := bar_index
+        // Only an actual subsequent ARMED event can supply activation ceiling.
+        // The independent cluster ceiling is never silently replaced by it.
+        if na(z.activationCeiling) and cur.id == z.episodeId and not na(cur.armedBar) and cur.armedBar >= z.bornBar and not na(cur.frozenCeiling)
+            z.activationCeiling := cur.frozenCeiling
+            z.activationAt := cur.armedBar
+            z.ceilingTests := 0
+            z.lastTestAt := na
+            z.separated := false
+            z.pullLow := na
+            z.prevPull := na
+            z.shrinking := false
+        float ceil = na(z.activationCeiling) ? z.clusterCeiling : z.activationCeiling
+        float band = ceil - i_retainTolAtr * z.birthAtr
+        if not na(z.lastTestAt)
+            z.pullLow := na(z.pullLow) ? low : math.min(z.pullLow, low)
+            if high < band
+                z.separated := true
+        // P54: independent tests need intervening departure and shrinking pullback.
+        if high >= band and close <= ceil and (na(z.lastTestAt) or (z.separated and bar_index - z.lastTestAt >= i_ceilMinGap))
+            if not na(z.lastTestAt) and not na(z.pullLow)
+                float depth = math.max(0.0, ceil - z.pullLow)
+                z.shrinking := not na(z.prevPull) and depth < z.prevPull
+                z.prevPull := depth
+            z.ceilingTests += 1
+            z.lastTestAt := bar_index
+            z.separated := false
+            z.pullLow := na
+        if close > ceil + i_breakMarginAtr * z.birthAtr
+            z.ceilingTests := 0
+            z.lastTestAt := na
+            z.separated := false
+            z.pullLow := na
+            z.prevPull := na
+            z.shrinking := false
+        bool renewed = not na(z.lastPulseAt) and not na(z.lastTestAt) and z.lastPulseAt >= z.lastTestAt and bar_index - z.lastPulseAt < i_clusterWinA
+        bool pressure = b and a and z.ceilingTests >= i_ceilMinTests and z.shrinking and renewed and close <= ceil and high >= band
+        // §8 & §13: loss, later attempted reclaim, later confirmed hold are distinct.
+        if lost
+            if na(z.lossAt)
+                z.lossAt := bar_index
+                z.failedReclaimAt := na
+                z.recovered := false
+                z.defenseAt := na
+            else if bar_index > z.lossAt and high >= z.lowAnchor
+                z.failedReclaimAt := bar_index
+            z.reclaimAt := na
+            z.structural := na(z.failedReclaimAt) ? "BASE_LOSS_PENDING" : "PRICE_FAILED_RECLAIM"
+            z.anchorReason := na(z.failedReclaimAt) ? "Closed below raw low tolerance; failed reclaim not proven" : "Later return to raw low closed below loss limit; not campaign FAILURE"
+        else if not na(z.lossAt)
+            if rawBack and na(z.reclaimAt)
+                z.reclaimAt := bar_index
+                z.lastReclaimBars := bar_index - z.lossAt
+            if not rawBack or (not na(z.reclaimAt) and bar_index - z.reclaimAt > dzEncounterBars)
+                z.reclaimAt := na
+            bool held = not na(z.reclaimAt) and bar_index > z.reclaimAt and bar_index - z.reclaimAt <= dzEncounterBars and rawBack and b and isPulse and close > close[1]
+            if held
+                z.structural := "RECLAIM_HELD_PROXY"
+                z.lastDefenseAt := bar_index
+                z.anchorReason := "Both raw anchors regained; later hold + renewed price/volume anomaly"
+                z.lossAt := na
+                z.failedReclaimAt := na
+                z.reclaimAt := na
+                z.recovered := true
+            else
+                z.structural := not na(z.reclaimAt) ? "RECLAIM_PENDING" : na(z.failedReclaimAt) ? "BASE_LOSS_PENDING" : "PRICE_FAILED_RECLAIM"
+                z.anchorReason := "Prior loss remains unresolved; reclaim and renewed activity required"
+        else
+            bool retest = close[1] > z.top and low <= z.top and high >= z.bottom
+            if retest and z.contacted and z.interactionRole == 1 and na(z.defenseAt)
+                z.defenseAt := bar_index
+            if not b or not a
+                z.structural := b ? "PRE_ANCHOR_WEAK" : "LOW_ANCHOR_PRESSURE"
+                z.anchorReason := b ? "Pre-anchor weakened; cluster low still protected" : "Cluster low probed; no complete failure"
+            else if not na(z.defenseAt) and bar_index > z.defenseAt and bar_index - z.defenseAt <= dzEncounterBars and z.contacted and z.interactionRole == 1 and rawBack and close > z.top and isPulse and close > close[1]
+                z.structural := "DEFENSE_HELD_PROXY"
+                z.lastDefenseAt := bar_index
+                z.anchorReason := "Retest followed by retained anchors and renewed price/volume anomaly"
+                z.defenseAt := na
+            else if pressure
+                z.structural := "CEILING_PRESSURE_PROXY"
+                z.anchorReason := "Independent tests, shrinking pullbacks, retention and renewed activity"
+            else if dzBuyAbsProxy and b and rawBack and low <= z.top and high >= z.bottom and z.contacted and z.interactionRole == 1
+                z.structural := "SELL_PRESSURE_RESPONSE_PROXY"
+                z.anchorReason := "Opposite LTF direction proxy with retained low; N2 not exact"
+            else if z.structural != "DEFENSE_HELD_PROXY" and z.structural != "RECLAIM_HELD_PROXY"
+                z.structural := "RETAINED_UNPROVEN"
+                z.anchorReason := "Anchors retained; independent defense not proven"
+    else
+        z.anchorReason := "Data gap; last observed structural state, no fresh decision"
+    if z.structural != old
+        z.structuralAt := time_close
+    z.structural
+
+// Independent GEOMETRY step. Inputs are all from the current CLOSED chart bar.
+// OI/spot data are context only; missing flow never prevents geometric acceptance.
+f_dzStep(DZRecord z) =>
+    float margin = math.max(syminfo.mintick, z.birthAtr * dzMarginATR)
+    int side = close > z.top + margin ? 1 : close < z.bottom - margin ? -1 : 0
+    bool touch = low <= z.top and high >= z.bottom
+    bool wasPending = z.candidateCount > 0
+    int oldCandidate = z.candidateSide
+    int oldSide = z.acceptedSide
+    float width = math.max(syminfo.mintick, z.top - z.bottom)
+    float nearDist = nz(dzPriorATR, z.birthAtr) * dzNearATR
+    bool near = oldSide == 1 ? low <= z.top + nearDist : oldSide == -1 ? high >= z.bottom - nearDist : touch
+    bool adverse = oldSide != 0 and not na(dzProgress) and oldSide * dzProgress <= -dzPushATR
+    bool adverseFlow = oldSide != 0 and dzFlowObserved and oldSide * dzSigned <= -dzDeltaMin
+    bool defenseProxy = oldSide == 1 ? dzBuyAbsProxy : oldSide == -1 ? dzSellAbsProxy : false
+    bool attempted = oldSide == 1 ? low < z.bottom - margin : oldSide == -1 ? high > z.top + margin : false
+    bool touchFromRole = touch and not z.wasTouch and oldSide != 0 and (oldSide == 1 ? close[1] >= z.top : close[1] <= z.bottom)
+    if touchFromRole
+        z.retestInProgress := true
+    if touch and not z.wasTouch
+        z.visits += 1
+        z.penetration := 0.0
+    if touch and oldSide != 0
+        float depth = oldSide == 1 ? (z.top - low) / width : (high - z.bottom) / width
+        z.penetration := math.max(z.penetration, math.min(1.0, math.max(0.0, depth)))
+    z.wasTouch := touch
+    z.pressureRun := near and adverse ? z.pressureRun + 1 : 0
+    // Only consecutive closes beyond the SAME boundary qualify. No wick-only acceptance.
+    if side != 0 and side != oldSide
+        z.candidateCount := oldCandidate == side ? z.candidateCount + 1 : 1
+        z.candidateSide := side
+        if z.candidateCount >= dzAcceptBars
+            z.acceptedSide := side
+            z.acceptedAt := bar_index
+            z.needsRetest := true
+            z.roleFlipped := oldSide != 0
+            z.recoveryPending := oldSide != 0 and side == z.firstSide
+            if z.firstSide == 0
+                z.firstSide := side
+            z.state := oldSide == 0 ? DZState.ACCEPTED : DZState.BROKEN
+            z.reason := oldSide == 0 ? "Consecutive closes beyond boundary; retest pending" : "Previous role invalidated; new-side retest pending"
+            z.candidateCount := 0
+            z.candidateSide := 0
+            z.pressureRun := 0
+            z.retestInProgress := false
+            z.penetration := 0.0
+        else
+            z.state := DZState.PENDING
+            z.reason := "Outside close; acceptance not confirmed"
+    else
+        z.candidateCount := 0
+        z.candidateSide := 0
+        if oldSide == 0
+            z.state := DZState.NEW
+            z.reason := "No accepted side yet"
+        else if wasPending and side == oldSide
+            z.state := DZState.REJECTED
+            z.reason := "Unconfirmed opposing break rejected"
+            z.retestInProgress := false
+        else if attempted and side == oldSide
+            z.state := DZState.REJECTED
+            z.reason := "Opposite boundary wick rejected; closed back on accepted side"
+            z.retestInProgress := false
+        else if side == oldSide and z.retestInProgress and not na(z.acceptedAt) and bar_index > z.acceptedAt
+            z.state := z.needsRetest ? (z.recoveryPending ? DZState.RECOVERED : z.roleFlipped ? DZState.FLIPPED : DZState.HOLD) : DZState.HOLD
+            z.reason := defenseProxy ? "Retest closed on accepted side; opposing LTF flow proxy" : "Retest closed on accepted side"
+            z.needsRetest := false
+            z.recoveryPending := false
+            z.roleFlipped := false
+            z.retestInProgress := false
+        else if side == 0 and (z.pressureRun >= 2 or (adverse and dzHighVolume and adverseFlow))
+            z.state := DZState.WEAK
+            z.reason := "Adverse displacement inside zone; repeated or flow-confirmed proxy"
+        else if near and adverse
+            z.state := DZState.PRESSURE
+            z.reason := adverseFlow ? "Adverse price and LTF volume proxy" : "Adverse price progress near zone"
+        else if side == 0
+            z.state := DZState.PROBE
+            z.reason := defenseProxy ? "Zone penetration; defense proxy present" : "Price inside margin/zone; outcome unresolved"
+        else if near
+            z.state := DZState.APPROACH
+            z.reason := "Near accepted boundary; no confirmed failure"
+        else
+            z.state := DZState.AWAY
+            z.reason := z.needsRetest ? "Accepted side; retest still pending" : "Outside zone; last accepted role retained"
+    z.state
+
+f_dzColor(DZRecord z) =>
+    z.gap ? color.gray :
+     z.structural == "PRICE_FAILED_RECLAIM" ? color.red :
+     z.structural == "BASE_LOSS_PENDING" ? color.orange :
+     z.structural == "RECLAIM_PENDING" ? color.yellow :
+     z.structural == "PRE_ANCHOR_WEAK" or z.structural == "LOW_ANCHOR_PRESSURE" ? color.orange :
+     z.structural == "CEILING_PRESSURE_PROXY" ? color.orange :
+     z.structural == "RECLAIM_HELD_PROXY" ? color.blue :
+     z.structural == "DEFENSE_HELD_PROXY" ? color.teal :
+     z.structural == "SELL_PRESSURE_RESPONSE_PROXY" ? color.aqua :
+     color.gray // Structural fill is independent of geometric border.
+
+// Fill: structural evidence. Border: geometric interaction. Neither hides the other.
+f_dzGeoColor(DZRecord z) =>
+    z.gap ? color.gray : z.state == DZState.BROKEN ? color.purple : z.state == DZState.PENDING ? color.orange : z.state == DZState.WEAK ? color.red : z.state == DZState.PRESSURE ? color.orange : z.state == DZState.REJECTED ? color.blue : z.state == DZState.HOLD or z.state == DZState.FLIPPED or z.state == DZState.RECOVERED ? color.teal : z.state == DZState.PROBE ? color.yellow : color.gray
+
+var array<DZRecord> dzLedger = array.new<DZRecord>()
+var int dzLastEpoch = na
+var int dzEvicted = 0
+var int dzRejectedCapacity = 0
+var string dzLastEvent = "—"
+var int dzLastEventEpoch = na
+bool dzWeakEvent = false
+bool dzBreakEvent = false
+bool dzHoldEvent = false
+bool dzRecoverEvent = false
+bool dzRejectEvent = false
+bool dzPendingEvent = false
+bool dzAnchorEvent = false
+string dzAnchorMsg = ""
+if dzEnabled and dzDecisionTF and confirmed
+    // Advance prior zones BEFORE a new zone is born. Birth candle is not a retest.
+    int n = array.size(dzLedger)
+    if n > 0
+        for j = 0 to n - 1
+            DZRecord z = array.get(dzLedger, j)
+            if z.gap
+                continue
+            DZState before = z.state
+            int beforeSide = z.acceptedSide
+            string oldStructural = z.structural
+            string oldForecast = z.forecast
+            int oldInteraction = z.interactionId
+            // Advance existing audits BEFORE creating current-bar landmarks.
+            // Gap closure occurs even for records no longer eligible for interaction.
+            if dzAuditEnabled
+                f_dzAuditStep(z)
+            if not z.gap and not dzGapNow
+                f_dzInteraction(z)
+                bool newForecast = dzExperimentalForecast and z.forecastAt == bar_index and (z.forecast != oldForecast or z.interactionId != oldInteraction) and (z.forecast == "BREACH_RISK_PROXY" or z.forecast == "DEFENSE_CONTEXT_PROXY")
+                if newForecast and dzExperimentalForecast
+                    if dzLabels
+                        f_lbl(label.new(bar_index, close, z.forecast + " #" + str.tostring(z.epochId), color = color.new(color.gray, 20), textcolor = color.white, style = label.style_label_left, size = size.tiny))
+                    // Legacy pre-contact research labels never emit predictive alerts in RC2.
+            if dzN2Observe
+                f_dzN2Step(z)
+            string structuralNow = f_dzAnchor(z)
+            if j == n - 1 and not z.gap and structuralNow != oldStructural
+                dzAnchorEvent := structuralNow == "BASE_LOSS_PENDING" or structuralNow == "PRICE_FAILED_RECLAIM" or structuralNow == "RECLAIM_HELD_PROXY" or structuralNow == "DEFENSE_HELD_PROXY" or structuralNow == "CEILING_PRESSURE_PROXY"
+                dzAnchorMsg := structuralNow
+            DZState after = z.state
+            if not z.gap
+                after := f_dzStep(z)
+                // Role-specific closed rejection/hold evidence, recorded once per encounter.
+                bool defendedSide = beforeSide == 1 ? close > z.top : beforeSide == -1 ? close < z.bottom : false
+                if z.contacted and not z.interactionDone and z.interactionRole == beforeSide and z.acceptedSide == beforeSide and defendedSide and (after == DZState.HOLD or after == DZState.REJECTED or after == DZState.FLIPPED or after == DZState.RECOVERED) and beforeSide * dzProgress > 0
+                    float exitATR = math.abs(close - (beforeSide == 1 ? z.top : z.bottom)) / z.birthAtr
+                    z.roleExitShrinks := not na(z.roleExitATR) and exitATR < z.roleExitATR
+                    z.roleExitATR := exitATR
+                    z.roleDefenseAt := bar_index
+                    z.roleDefenseInteraction := z.interactionId
+                    z.interactionDone := true
+                if z.acceptedSide != beforeSide
+                    z.roleDefenseAt := na
+                    z.roleDefenseInteraction := na
+                    z.roleExitATR := na
+                    z.roleExitShrinks := false
+                    z.oiResetSeen := false
+                    z.oiResetAt := na
+                    z.oiAnchor := na
+                    z.interactionDone := false
+                    z.oiAtAcceptRetained := z.acceptedSide == 1 and oiPair and math.abs(oiDelta) <= oiNoise and close[1] >= z.lowAnchor and low[1] >= z.lowAnchor - 0.25 * z.birthAtr
+                    z.lastDefenseAt := na
+                    z.priorAcceptAt := z.acceptedSide == 1 ? bar_index : na
+                    z.interactionAt := na
+                    z.contacted := false
+                    z.defenseAt := na
+                    z.forecast := "UNASSESSED"
+                    z.forecastAt := na
+            if j == n - 1 and not z.gap and after != before
+                dzLastEvent := str.tostring(after) + " | " + str.format_time(time_close, "HH:mm", "UTC")
+                dzLastEventEpoch := z.epochId
+                dzWeakEvent := after == DZState.WEAK
+                dzBreakEvent := after == DZState.BROKEN and z.acceptedSide != beforeSide
+                dzHoldEvent := after == DZState.HOLD or after == DZState.FLIPPED
+                dzRecoverEvent := after == DZState.RECOVERED
+                dzRejectEvent := after == DZState.REJECTED
+                dzPendingEvent := after == DZState.PENDING
+    if epochActive and array.size(epochs) > 0
+        EpochRec e = array.last(epochs)
+        if na(dzLastEpoch) or e.id != dzLastEpoch
+            // Same original formula, ATR frozen at actual zone confirmation.
+            float zt = e.preClose + i_retainTolAtr * e.anchorAtr
+            float zb = e.clusterLow - 0.25 * e.anchorAtr
+            if not na(zt) and not na(zb) and not na(e.anchorAtr) and e.anchorAtr > 0 and zt > zb
+                DZRecord z = DZRecord.new(e.id, bar_index, time_close, zt, zb, e.anchorAtr)
+                z.sequenceState := DZSequenceState.new()
+                z.preAnchor := e.preClose
+                z.lowAnchor := e.clusterLow
+                z.clusterCeiling := e.clusterHigh
+                z.episodeId := cur.id
+                z.priorPeak := e.clusterHigh
+                z.minLow := e.clusterLow
+                z.lastPulseAt := bar_index
+                z.structuralAt := time_close
+                z.lastObservedAt := time_close
+                if not na(cur.armedBar) and cur.armedBar == bar_index and not na(cur.frozenCeiling)
+                    z.activationCeiling := cur.frozenCeiling
+                    z.activationAt := cur.armedBar
+                z.state := DZState.NEW
+                // Birth close is observable but not a confirmed side transition.
+                float m = math.max(syminfo.mintick, z.birthAtr * dzMarginATR)
+                int birthSide = close > zt + m ? 1 : close < zb - m ? -1 : 0
+                if birthSide != 0
+                    z.candidateSide := birthSide
+                    z.candidateCount := 1
+                    if dzAcceptBars == 1
+                        z.acceptedSide := birthSide
+                        z.firstSide := birthSide
+                        z.acceptedAt := bar_index
+                        z.needsRetest := true
+                        z.candidateSide := 0
+                        z.candidateCount := 0
+                        z.state := DZState.ACCEPTED
+                        z.reason := "Birth close accepted by one-close profile; retest pending"
+                    else
+                        z.state := DZState.PENDING
+                        z.reason := "Birth close outside; acceptance pending"
+                dzLastEpoch := e.id
+                if array.size(dzLedger) >= dzKeep
+                    int staleIndex = na
+                    for ix = 0 to array.size(dzLedger) - 1
+                        DZRecord oldZone = array.get(dzLedger, ix)
+                        if oldZone.gap
+                            staleIndex := ix
+                            break
+                    if not na(staleIndex)
+                        DZRecord removed = array.remove(dzLedger, staleIndex)
+                        if not na(removed.drawing)
+                            box.delete(removed.drawing)
+                        if not na(removed.guideB)
+                            box.delete(removed.guideB)
+                        dzEvicted += 1
+                if array.size(dzLedger) < dzKeep
+                    array.push(dzLedger, z)
+                else
+                    dzRejectedCapacity += 1 // Explicit coverage loss, never structural invalidation.
+
+// Compact raw-anchor guides are a rendering projection, never analytical bounds.
+// Preserve both raw anchors; do not substitute a synthetic level outside the envelope.
+f_guideBounds(float anchor, float lo, float hi, float birthATR) =>
+    float b = na
+    float t = na
+    if not na(anchor) and not na(lo) and not na(hi) and not na(birthATR) and birthATR > 0 and hi > lo and anchor > 0 and anchor >= lo and anchor <= hi
+        float width = math.min(hi - lo, math.max(syminfo.mintick, math.min(0.5 * birthATR, anchor * i_guidePct / 100.0)))
+        b := math.max(lo, math.min(anchor - width * 0.5, hi - width))
+        t := math.min(hi, b + width)
+    [b, t]
+
+// Reuse at most two boxes per visible zone. Only the last chart bar calls this helper.
+f_drawZoneBox(box existing, bool enabled, int leftTime, int rightTime, float lo, float hi, color fillCol, color edgeCol, string caption, bool guide) =>
+    box result = existing
+    if enabled and not na(lo) and not na(hi) and hi > lo
+        if na(result)
+            result := box.new(leftTime, hi, rightTime, lo, xloc = xloc.bar_time, bgcolor = fillCol, border_color = edgeCol, border_style = guide ? line.style_dashed : line.style_solid, text = caption, text_color = edgeCol, text_size = size.tiny)
+        else
+            box.set_lefttop(result, leftTime, hi)
+            box.set_rightbottom(result, rightTime, lo)
+            box.set_bgcolor(result, fillCol)
+            box.set_border_color(result, edgeCol)
+            box.set_border_style(result, guide ? line.style_dashed : line.style_solid)
+            box.set_text(result, caption)
+            box.set_text_color(result, edgeCol)
+    else if not na(result)
+        box.delete(result)
+        result := na
+    result
+
+bool showFullStructure = i_zoneView == "Full structure"
+bool showGuideA = i_zoneView == "Compact anchors A+B" or i_zoneView == "Anchor A only"
+bool showGuideB = i_zoneView == "Compact anchors A+B" or i_zoneView == "Anchor B only"
+color guideColorA = color.rgb(190, 145, 35)
+color guideColorB = color.rgb(83, 130, 180)
+
+// Legacy renderer when DZIE is disabled. Full mode preserves original coordinates.
+var box baseZone = na
+var box baseGuideB = na
+if barstate.islast
+    if not dzEnabled and i_showZones and epochActive and array.size(epochs) > 0
+        EpochRec e = array.last(epochs)
+        float zt = e.preClose + i_retainTolAtr * atr14
+        float zb = e.clusterLow - 0.25 * atr14
+        float frozenTop = e.preClose + i_retainTolAtr * e.anchorAtr
+        float frozenBottom = e.clusterLow - 0.25 * e.anchorAtr
+        [aLo, aHi] = f_guideBounds(e.preClose, frozenBottom, frozenTop, e.anchorAtr)
+        [bLo, bHi] = f_guideBounds(e.clusterLow, frozenBottom, frozenTop, e.anchorAtr)
+        baseZone := f_drawZoneBox(baseZone, showFullStructure or showGuideA, e.firstPulseTime, rightTime5, showFullStructure ? zb : aLo, showFullStructure ? zt : aHi, showFullStructure ? color.new(color.red, 88) : color.new(guideColorA, 86), showFullStructure ? color.new(color.red, 40) : guideColorA, showFullStructure ? "" : "A GUIDE", not showFullStructure)
+        baseGuideB := f_drawZoneBox(baseGuideB, showGuideB, e.firstPulseTime, rightTime5, bLo, bHi, color.new(guideColorB, 86), guideColorB, "B GUIDE", true)
+    else
+        if not na(baseZone)
+            box.delete(baseZone)
+            baseZone := na
+        if not na(baseGuideB)
+            box.delete(baseGuideB)
+            baseGuideB := na
+
+// Focus nearest non-stale zone, separate drawing cap from ledger cap.
+int dzFocus = na
+float dzFocusDist = na
+if barstate.islast and array.size(dzLedger) > 0
+    for ix = 0 to array.size(dzLedger) - 1
+        DZRecord candidate = array.get(dzLedger, ix)
+        float px = confirmed ? close : close[1]
+        float distance = math.max(0.0, math.max(candidate.bottom - px, px - candidate.top))
+        if not candidate.gap and (na(dzFocusDist) or distance <= dzFocusDist)
+            dzFocusDist := distance
+            dzFocus := ix
+    if na(dzFocus)
+        dzFocus := array.size(dzLedger) - 1
+// Render current state only. Historical transition labels carry event time.
+if dzEnabled and barstate.islast and array.size(dzLedger) > 0
+    for j = 0 to array.size(dzLedger) - 1
+        DZRecord z = array.get(dzLedger, j)
+        bool visible = i_showZones and (j == dzFocus or (dzShowHistory and j >= array.size(dzLedger) - dzDrawLimit))
+        if visible
+            color zc = dzColorState ? f_dzColor(z) : color.red
+            color gc = dzColorState ? f_dzGeoColor(z) : color.red
+            int zr = math.max(z.bornTime + 1, z.gap and not na(z.lastObservedAt) ? z.lastObservedAt : rightTime5)
+            [aLo, aHi] = f_guideBounds(z.preAnchor, z.bottom, z.top, z.birthAtr)
+            [bLo, bHi] = f_guideBounds(z.lowAnchor, z.bottom, z.top, z.birthAtr)
+            color ac = z.gap ? color.gray : guideColorA
+            color bc = z.gap ? color.gray : guideColorB
+            z.drawing := f_drawZoneBox(z.drawing, showFullStructure or showGuideA, z.bornTime, zr, showFullStructure ? z.bottom : aLo, showFullStructure ? z.top : aHi, showFullStructure ? color.new(zc, 88) : color.new(ac, 86), showFullStructure ? color.new(gc, 15) : ac, showFullStructure ? "" : z.gap ? "A GUIDE / STALE" : "A GUIDE", not showFullStructure)
+            z.guideB := f_drawZoneBox(z.guideB, showGuideB, z.bornTime, zr, bLo, bHi, color.new(bc, 86), bc, z.gap ? "B GUIDE / STALE" : "B GUIDE", true)
+        else
+            if not na(z.drawing)
+                box.delete(z.drawing)
+                z.drawing := na
+            if not na(z.guideB)
+                box.delete(z.guideB)
+                z.guideB := na
+
+if dzLabels and confirmed and dzAnchorEvent
+    f_lbl(label.new(bar_index, close, "R7 PROXY: " + dzAnchorMsg, color = color.new(color.gray, 25), textcolor = color.white, style = label.style_label_left, size = size.tiny))
+
+if dzLabels and confirmed and (dzWeakEvent or dzBreakEvent or dzHoldEvent or dzRecoverEvent or dzRejectEvent or dzPendingEvent)
+    string msg = dzBreakEvent ? "DZ BREAK" : dzRecoverEvent ? "DZ RECOVER" : dzHoldEvent ? "DZ HOLD" : dzWeakEvent ? "DZ WEAK" : dzRejectEvent ? "DZ REJECT" : "DZ PENDING"
+    color lc = dzBreakEvent or dzWeakEvent ? color.red : dzRecoverEvent or dzHoldEvent ? color.teal : color.orange
+    f_lbl(label.new(bar_index, close, msg + " #" + str.tostring(dzLastEventEpoch), color = color.new(lc, 20), textcolor = color.white, style = label.style_label_left, size = size.tiny))
+
+alertcondition(dzAlerts and dzAnchorEvent, "DZIE anchor transition proxy", "DZIE anchor evidence transition (proxy) {{ticker}} {{interval}}")
+alertcondition(dzAlerts and dzWeakEvent, "DZIE weakening", "DZIE weakening {{ticker}} {{interval}}")
+alertcondition(dzAlerts and dzBreakEvent, "DZIE geometric role invalidated", "DZIE geometric opposing break {{ticker}} {{interval}}")
+alertcondition(dzAlerts and dzHoldEvent, "DZIE geometric retest hold / flip", "DZIE geometric retest held {{ticker}} {{interval}}")
+alertcondition(dzAlerts and dzRecoverEvent, "DZIE role recovered", "DZIE prior role recovered {{ticker}} {{interval}}")
+alertcondition(dzAlerts and dzRejectEvent, "DZIE break rejected", "DZIE break rejected {{ticker}} {{interval}}")
+
+// Close-only values for the latest dashboard. Context never determines role.
+var float dzCommittedSigned = na
+var float dzCommittedCoverage = na
+var string dzCommittedFlow = "UNOBSERVED"
+var string dzCommittedOI = "UNOBSERVED / disabled"
+var string dzCommittedSpot = "UNOBSERVED / disabled"
+if confirmed and dzEnabled
+    dzCommittedSigned := dzSigned
+    dzCommittedCoverage := dzCoverage
+    dzCommittedFlow := not dzUseLtf ? "UNOBSERVED / OFF" : not dzLtfValid ? "UNOBSERVED / LTF NOT ELIGIBLE" : not dzFlowObserved ? "UNOBSERVED / LTF " + dzLtf : (dzBuyAbsProxy ? "BUY ABSORPTION PROXY" : dzSellAbsProxy ? "SELL ABSORPTION PROXY" : "LTF DIRECTION PROXY") + " @" + dzLtf
+    // Quantity OI: verified same-TF feed only, timestamp freshness checked, never infer position side.
+    dzCommittedOI := not oiWanted ? "UNOBSERVED / disabled" : not decisionTF ? "OI decision TF disabled" : na(dzOiPct) ? "UNOBSERVED / unavailable or unaligned" : timeframe.period + " " + str.tostring(dzOiPct, "#.00") + "% @" + str.format_time(dzOiTime, "HH:mm", "UTC")
+    float chartMove = not na(close[1]) and close[1] > 0 ? (close / close[1] - 1.0) * 100.0 : na
+    string spotRelation = na(chartMove) or na(dzSpotMove) ? "unknown" : dzSpotMove == 0 or chartMove == 0 ? "flat/mixed" : math.sign(dzSpotMove) == math.sign(chartMove) ? "aligned" : "divergent"
+    dzCommittedSpot := not i_useSpot ? "UNOBSERVED / disabled" : not dzSpotAligned ? "UNOBSERVED / unaligned" : "Spot " + str.tostring(dzSpotMove, "#.00") + "% " + spotRelation
+
+if firstLive
+    f_lbl(label.new(bar_index, low, "① LIVE PROXY", yloc = yloc.belowbar, color = color.new(color.green, 0), textcolor = color.white, style = label.style_label_up))
+if secondNow
+    f_lbl(label.new(bar_index, low, str.tostring(cur.secondaryCount) + "·2nd PROXY", yloc = yloc.belowbar, color = color.new(color.lime, 20), textcolor = color.white, style = label.style_label_up))
+if nearNow and showAn
+    f_lbl(label.new(bar_index, high, "NEAR PROXY", yloc = yloc.abovebar, color = color.new(color.blue, 15), textcolor = color.white, style = label.style_label_down))
+if armedNow and showAn
+    f_lbl(label.new(bar_index, low, "ARMED PROXY", yloc = yloc.belowbar, color = color.new(color.orange, 25), textcolor = color.white, style = label.style_label_up))
+if rearmNow
+    f_lbl(label.new(bar_index, low, "REARM PROXY", yloc = yloc.belowbar, color = color.new(color.purple, 15), textcolor = color.white, style = label.style_label_up))
+if failNow
+    f_lbl(label.new(bar_index, high, "✖ FAILURE", yloc = yloc.abovebar, color = color.new(color.red, 0), textcolor = color.white, style = label.style_label_down))
+if confirmed and isPulse and i_showPulses and showAn
+    f_lbl(label.new(bar_index, low, "·", yloc = yloc.belowbar, color = color.new(color.gray, 100), textcolor = color.gray, style = label.style_label_up, size = size.tiny))
+if i_showWatch and showAn
+    if f1New
+        f_lbl(label.new(bar_index, high, "W·OI+", yloc = yloc.abovebar, color = color.new(color.aqua, 70), textcolor = color.aqua, style = label.style_label_down, size = size.tiny))
+    if f4New
+        f_lbl(label.new(bar_index, high, "W·P-led", yloc = yloc.abovebar, color = color.new(color.aqua, 70), textcolor = color.aqua, style = label.style_label_down, size = size.tiny))
+    if f5New
+        f_lbl(label.new(bar_index, low, "W·Rcl", yloc = yloc.belowbar, color = color.new(color.aqua, 70), textcolor = color.aqua, style = label.style_label_up, size = size.tiny))
+    if f6New
+        f_lbl(label.new(bar_index, high, "W·Ign?", yloc = yloc.abovebar, color = color.new(color.yellow, 50), textcolor = color.black, style = label.style_label_down, size = size.tiny))
+
+// ============================================================================
+// 15. ALERTS — one per immutable transition identity (§1.1.9/§7.1)
+// ============================================================================
+
+f_fire(string key, string msg) =>
+    if dzLegacyAlerts and dzDecisionTF and not map.contains(alertedKeys, key)
+        map.put(alertedKeys, key, true)
+        alert(msg, alert.freq_once_per_bar_close)
+
+if firstLive
+    f_fire("FIRST_LIVE|" + str.tostring(cur.id) + "|" + str.tostring(time),
+           '{"system":"BLACK_JOHN_R7","event":"FIRST_LIVE_PROXY","symbol":"' + syminfo.ticker + '","tf":"' + timeframe.period + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '","ceiling":' + str.tostring(cur.frozenCeiling, format.mintick) + ',"missing":"' + missingFam + '"}')
+if secondNow
+    f_fire("SECONDARY|" + str.tostring(cur.id) + "|" + str.tostring(cur.secondaryCount) + "|" + str.tostring(time),
+           '{"system":"BLACK_JOHN_R7","event":"SECONDARY_TRIGGER_PROXY","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"ordinal":' + str.tostring(cur.secondaryCount) + ',"tier":"' + str.tostring(tier) + '"}')
+if nearNow
+    f_fire("NEAR|" + str.tostring(cur.id) + "|" + str.tostring(nextEpochId),
+           '{"system":"BLACK_JOHN_R7","event":"NEAR_IGNITION_PROXY","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '"}')
+if armedNow
+    f_fire("ARMED|" + str.tostring(cur.id) + "|" + str.tostring(nextEpochId),
+           '{"system":"BLACK_JOHN_R7","event":"ARMED_PROXY","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '"}')
+if rearmNow
+    f_fire("REARM|" + str.tostring(cur.id) + "|" + str.tostring(nextEpochId) + "|" + str.tostring(time),
+           '{"system":"BLACK_JOHN_R7","event":"REARM_PROXY","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '"}')
+if failNow
+    f_fire("FAILURE|" + str.tostring(failedEpisodeId),
+           '{"system":"BLACK_JOHN_R7","event":"FAILURE","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(failedEpisodeId) + '}')
+if f1New or f4New or f5New or f6New
+    f_fire("DISCOVERY|" + str.tostring(bar_index),
+           '{"system":"BLACK_JOHN_R7","event":"DISCOVERY_WATCH","symbol":"' + syminfo.ticker + '","families":"' + (f1New ? "OI_BUILD," : "") + (f4New ? "PRICE_LED," : "") + (f5New ? "RECLAIM," : "") + (f6New ? "DISCONT" : "") + '","tier":"' + str.tostring(tier) + '"}')
+
+// ============================================================================
+// 16. STATUS PANEL (plan §4.1) — reasons-for + missing-for-upgrade
+// ============================================================================
+
+var table panel = table.new(position.top_right, 2, 57, bgcolor = color.new(color.black, 25), border_width = 1, border_color = color.new(color.gray, 60))
+
+f_row(int r, string k, string v, color vc) =>
+    table.cell(panel, 0, r, k, text_color = color.gray)
+    table.cell(panel, 1, r, v, text_color = vc)
+
+f_dzNum(float x) => na(x) ? "N/A" : str.tostring(x, "#.00")
+f_dzLastEncounter(DZRecord z) =>
+    na(z.encounterSnapshotTime) ? "NONE" : "LAST #" + str.tostring(z.encounterSnapshotId) + " " + (z.encounterSnapshotRole == 1 ? "SUP" : "RES") + " " + str.format_time(z.encounterSnapshotTime, "MM-dd HH:mm", "UTC") + " UTC | " + z.encounterKind
+f_dzDepthText(DZRecord z) =>
+    na(z.encounterSnapshotTime) ? "N/A" : "W " + f_dzNum(z.encounterWidthATR) + " ATR | close " + f_dzNum(z.encounterCloseDepth * 100.0) + "% | wick " + f_dzNum(z.encounterWickDepth * 100.0) + "%"
+f_dzResponseText(DZRecord z) =>
+    na(z.encounterSnapshotTime) ? "N/A" : z.encounterCloseState + " | adverse " + f_dzNum(z.encounterAdverseATR) + " ATR"
+f_dzFlowText(DZRecord z) =>
+    na(z.encounterSnapshotTime) ? "N/A" : "LTF against " + f_dzNum(z.encounterLtfAgainst * 100.0) + "% | vol " + f_dzNum(z.encounterRelativeVol) + "x | OI lag " + f_dzNum(z.encounterOiLagPct) + "% | " + z.encounterFlowResponse
+
+f_dzAuditText(DZResponseAudit a) =>
+    na(a) ? "NO LANDMARK" : "#" + str.tostring(a.interactionId) + " " + (a.role == 1 ? "SUP" : a.role == -1 ? "RES" : "?") + " | " + str.format_time(a.startTime, "MM-dd HH:mm", "UTC") + " | " + a.status + " | " + str.tostring(a.elapsed) + "/8b | " + f_dzNum(a.move) + " ATR"
+f_dzAuditSkipText(DZRecord z) =>
+    "Skipped P/C/S " + str.tostring(z.auditSkippedPre) + "/" + str.tostring(z.auditSkippedContact) + "/" + str.tostring(z.auditSkippedSequence) + (" | 8 x " + timeframe.period + (is15m ? " observed" : " experimental")) + " | NO FORECAST"
+
+if i_showPanel and barstate.islast and i_mode == BJUi.CLEAN
+    table.clear(panel, 0, 0, 1, 56)
+    f_row(0, "BJ-R7 RC6 ALL TF", syminfo.ticker + " | " + opMode, color.white)
+    f_row(1, "Evidence tier", str.tostring(tier) + " / PROXY", color.orange)
+    f_row(2, "Window / ledger", str.tostring(bar_index + 1) + " bars | " + str.tostring(array.size(dzLedger)) + " zones | refused " + str.tostring(dzRejectedCapacity) + (dzRejectedCapacity > 0 ? " INCOMPLETE" : "") + " | LIMITED HISTORY", color.orange)
+    if dzEnabled and not na(dzFocus)
+        DZRecord focus = array.get(dzLedger, dzFocus)
+        f_row(3, "Zone # / role", str.tostring(focus.epochId) + " / " + (focus.acceptedSide == 1 ? "SUPPORT" : focus.acceptedSide == -1 ? "RESISTANCE" : "UNKNOWN"), color.white)
+        f_row(4, "Full bounds (analysis)", str.tostring(focus.bottom, format.mintick) + " – " + str.tostring(focus.top, format.mintick), color.white)
+        f_row(22, "Drawing only", showFullStructure ? "FULL STRUCTURE" : i_zoneView + " | max " + str.tostring(i_guidePct, "#.0") + "% / 0.5 ATR | NOT S/R proof", color.gray)
+        f_row(5, "Defense evidence", focus.gap ? "STALE / GAP" : focus.defense, color.white)
+        f_row(6, "Incoming pressure", focus.gap ? "STALE / GAP" : focus.incoming, color.white)
+        f_row(7, "Geometry", (focus.gap ? "LAST OBSERVED / " : "") + str.tostring(focus.state), f_dzGeoColor(focus))
+        f_row(8, "Anchor evidence", (focus.gap ? "LAST OBSERVED / " : "") + focus.structural, color.silver)
+        f_row(9, "OI / Spot", focus.gap ? "STALE / GAP" : focus.zoneOI + " | " + focus.zoneSpot, color.gray)
+        f_row(10, "Pre-contact research", dzExperimentalForecast and not focus.gap ? focus.forecast + " / UNVALIDATED" : "OFF / NOT VALIDATED", color.yellow)
+        f_row(11, "Last encounter (historical)", f_dzLastEncounter(focus), color.gray)
+        f_row(12, "Width / close / wick", f_dzDepthText(focus), color.white)
+        f_row(13, "Price response", f_dzResponseText(focus), color.white)
+        f_row(14, "Flow context PROXY", dzCommittedFlow + " | " + f_dzFlowText(focus), color.gray)
+        if dzAuditEnabled
+            f_row(15, "Symmetric PRE", f_dzAuditText(focus.auditPre), color.silver)
+            f_row(16, "Symmetric CONTACT", f_dzAuditText(focus.auditContact), color.silver)
+            f_row(17, "Symmetric SEQUENCE", f_dzAuditText(focus.auditSequence), color.silver)
+            f_row(18, "Audit coverage", f_dzAuditSkipText(focus), color.gray)
+        if dzN2Observe
+            DZSequenceState seq = focus.sequenceState
+            f_row(19, "Path / historical", seq.n2Path + " | " + seq.n2Status, color.silver)
+            f_row(20, "OI lagged / loss→reclaim→renew", str.tostring(seq.n2OiBars) + "/" + str.tostring(seq.n2Bars) + " | " + f_dzNum(seq.n2OiPressurePct) + "/" + f_dzNum(seq.n2OiRecoveryPct) + "/" + f_dzNum(seq.n2OiRenewPct) + "%", color.gray)
+            f_row(21, "Sequence outcome", f_dzAuditText(seq.auditN2) + " | skip " + str.tostring(seq.n2Skipped), color.gray)
+    else
+        f_row(3, "DZIE", dzDecisionTF ? "No tracked zone" : "Use a standard time-based chart", color.gray)
+else if i_showPanel and barstate.islast
+    color tierCol = tier == BJTier.CORE_PARTIAL ? color.yellow : tier == BJTier.STRUCTURAL_PROXY ? color.orange : color.gray
+    table.cell(panel, 0, 0, "BJ-R7 · " + syminfo.ticker, text_color = color.white, text_formatting = text.format_bold)
+    table.cell(panel, 1, 0, str.tostring(tier), text_color = tierCol, text_formatting = text.format_bold)
+    f_row(1,  "Op mode",         opMode, color.white)
+    f_row(2,  "Legacy state PROXY", str.tostring(stNow) + (oiCoherent ? " / OI PARTIAL" : " / OI NOT PROVEN"), color.aqua)
+    f_row(3,  "Episode/Epoch",   str.tostring(cur.id) + " / " + str.tostring(nextEpochId) + (epochActive ? " active" : " cooled"), color.white)
+    f_row(4,  "OI path PROXY", str.tostring(oiPath), oiAvail ? color.white : color.gray)
+    f_row(5,  "Frozen ceiling",  na(cur.frozenCeiling)  ? "—" : str.tostring(cur.frozenCeiling, format.mintick),  color.yellow)
+    f_row(6,  "Cont. ceiling",   na(cur.contCeiling)    ? "—" : str.tostring(cur.contCeiling, format.mintick),    color.orange)
+    f_row(7,  "Protected floor", na(cur.protectedFloor) ? "—" : str.tostring(cur.protectedFloor, format.mintick), color.red)
+    f_row(8,  "Accepted base",   na(cur.acceptedBase)   ? "—" : str.tostring(cur.acceptedBase, format.mintick),   color.teal)
+    f_row(9,  "First trigger",   na(cur.firstTriggerTime) ? "—" : str.format_time(cur.firstTriggerTime, "yyyy-MM-dd HH:mm", "UTC"), color.lime)
+    f_row(10, "2nd triggers",    str.tostring(cur.secondaryCount), color.white)
+    f_row(11, "Pulses 5/10/20/40", str.tostring(pulses5) + "/" + str.tostring(pulses10) + "/" + str.tostring(pulses20) + "/" + str.tostring(pulses40), color.white)
+    f_row(12, "Ceil tests",      str.tostring(ceilTests) + (pullShrink ? " (PB shrinking)" : ""), color.white)
+    f_row(13, "R7 families",     (f1 ? "OI+ " : "") + (f4 ? "P-led " : "") + (f5 ? "Rcl " : "") + (f6 ? "Ign? " : "") + "| F2/F3 UNAVAIL", color.aqua)
+    f_row(14, "N1/N2 proxy",     (n1Proxy ? "QUIET_COMPR_PROXY " : "") + (n2Proxy ? "SELL_RECLAIM_PROXY" : ""), color.silver)
+    f_row(15, "NO_CHASE",        noChase ? "YES — poor entry asymmetry (structure intact)" : "no", noChase ? color.orange : color.gray)
+    f_row(16, "Partial evidence", (retentionOK ? "retention proxy " : "") + (oiAvail and not na(oiDelta) ? "OI observed " : "OI unobserved ") + (pulsesB >= 3 ? "activity proxy" : ""), color.silver)
+    f_row(17, "Missing→EXACT",   missingFam, color.red)
+    f_row(18, "Profile",         "MP base" + str.tostring(i_baseLen) + " ×" + str.tostring(i_pulseVolMult) + "/×" + str.tostring(i_pulseRngMult), color.gray)
+    f_row(19, "Canonical",       "BJ_R7 · Tribunal N1/N2", color.gray)
+    f_row(20, "Campaign failure", "UNPROVEN — native failure bundle unavailable", color.gray)
+    f_row(21, "Chart/Spot",      chartSymbol + " | " + (not i_useSpot ? "Spot off" : spotAvail ? "Spot OK" : "Spot unavailable"), color.gray)
+    if dzEnabled and array.size(dzLedger) > 0
+        DZRecord z = array.get(dzLedger, dzFocus)
+        f_row(22, "DZ # / geometry", str.tostring(z.epochId) + " / " + str.tostring(z.state), f_dzGeoColor(z))
+        f_row(23, "DZ geometric role", z.acceptedSide == 1 ? "SUPPORT context" : z.acceptedSide == -1 ? "RESISTANCE context" : "UNRESOLVED", color.white)
+        f_row(24, "DZ fixed bounds (analysis)", str.tostring(z.bottom, format.mintick) + " – " + str.tostring(z.top, format.mintick) + " | view " + i_zoneView, color.white)
+        f_row(25, "DZ evidence", z.reason, color.silver)
+        f_row(26, "DZ visits / last depth", str.tostring(z.visits) + " / " + str.tostring(z.penetration * 100, "#.0") + "% geom.", color.white)
+        f_row(27, "DZ chart LTF flow", dzCommittedFlow + (na(dzCommittedSigned) ? "" : " " + str.tostring(dzCommittedSigned * 100, "#.0") + "%") + (na(dzCommittedCoverage) ? "" : " / cov " + str.tostring(dzCommittedCoverage * 100, "#.0") + "%"), color.aqua)
+        f_row(28, "DZ OI / Spot", dzCommittedOI + " | " + dzCommittedSpot, color.gray)
+        f_row(29, "DZ ledger / evicted", str.tostring(array.size(dzLedger)) + " / stale " + str.tostring(dzEvicted) + " / refused " + str.tostring(dzRejectedCapacity), dzRejectedCapacity > 0 ? color.orange : color.gray)
+        f_row(30, "DZ last event UTC", dzLastEventEpoch == z.epochId ? dzLastEvent : "New zone / no later event", color.white)
+        f_row(31, "DZ geometric accept", str.tostring(z.candidateCount) + "/" + str.tostring(dzAcceptBars) + (z.needsRetest ? " | PENDING RETEST" : ""), color.white)
+        f_row(32, "R7 anchor status (proxy)", (z.gap ? "STALE / GAP: " : "") + z.structural, f_dzColor(z))
+        f_row(33, "Anchor evidence", z.anchorReason, color.silver)
+        f_row(34, "Raw pre / low", str.tostring(z.preAnchor, format.mintick) + " / " + str.tostring(z.lowAnchor, format.mintick), color.white)
+        f_row(35, "Retention 3/6/12", z.cp3 + " | " + z.cp6 + " | " + z.cp12, color.white)
+        f_row(36, "Below A/B; max PB ATR", str.tostring(z.belowPre) + "/" + str.tostring(z.belowLow) + " | " + str.tostring(z.maxPullATR, "#.00"), color.white)
+        f_row(37, "Cluster / activation ceil", str.tostring(z.clusterCeiling, format.mintick) + " / " + (na(z.activationCeiling) ? "NOT ARMED" : str.tostring(z.activationCeiling, format.mintick)) + " | " + str.tostring(z.ceilingTests) + " tests", color.white)
+        f_row(38, "Reclaim speed / TF", (na(z.lastReclaimBars) ? "—" : str.tostring(z.lastReclaimBars) + " bars") + (" | " + opMode), color.white)
+        f_row(39, "Zone defense", z.defense, color.white)
+        f_row(40, "Incoming pressure", z.incoming, color.white)
+        f_row(41, "Pre-contact assessment", z.gap ? "STALE" : not dzExperimentalForecast ? "RESEARCH DISABLED" : z.forecast, color.yellow)
+        f_row(42, "Interaction / at contact", str.tostring(z.interactionId) + " / " + (dzExperimentalForecast ? z.frozenForecast : "research off"), color.silver)
+        f_row(43, "Zone OI / Spot context", z.gap ? "STALE / GAP" : z.zoneOI + " | " + z.zoneSpot, color.silver)
+        f_row(44, "Higher base proxy", na(z.higherBase) ? "UNPROVEN" : str.tostring(z.higherBase, format.mintick), color.white)
+        f_row(45, "Episode boundary", boundaryReason, color.gray)
+        f_row(46, "Last encounter (historical)", f_dzLastEncounter(z), color.gray)
+        f_row(47, "Width / close / wick", f_dzDepthText(z), color.white)
+        f_row(48, "Price response", f_dzResponseText(z), color.white)
+        f_row(49, "Flow context PROXY", f_dzFlowText(z), color.gray)
+        f_row(50, "Symmetric PRE", dzAuditEnabled ? f_dzAuditText(z.auditPre) : "OFF", color.silver)
+        f_row(51, "Symmetric CONTACT", dzAuditEnabled ? f_dzAuditText(z.auditContact) : "OFF", color.silver)
+        f_row(52, "Symmetric SEQUENCE", dzAuditEnabled ? f_dzAuditText(z.auditSequence) : "OFF", color.silver)
+        f_row(53, "Audit coverage", dzAuditEnabled ? f_dzAuditSkipText(z) : "OFF", color.gray)
+        DZSequenceState seq = z.sequenceState
+        f_row(54, "Retention / recovery PROXY", dzN2Observe ? seq.n2Path + " | " + seq.n2Status : "OFF", color.silver)
+        f_row(55, "N2 pressure / OI", str.tostring(seq.n2HoldPressure) + "/" + str.tostring(seq.n2HoldFlow) + " | OI " + str.tostring(seq.n2OiBars) + "/" + str.tostring(seq.n2Bars) + " | " + f_dzNum(seq.n2OiChange) + "% | damage " + f_dzNum(seq.n2Damage), color.gray)
+        f_row(56, "N2 response / OI phases", f_dzAuditText(seq.auditN2) + " | lagged " + f_dzNum(seq.n2OiPressurePct) + "/" + f_dzNum(seq.n2OiRecoveryPct) + "/" + f_dzNum(seq.n2OiHoldPct) + "/" + f_dzNum(seq.n2OiRenewPct), color.gray)
+    else
+        for r = 22 to 56
+            f_row(r, "", "", color.gray)
+        if dzEnabled and not dzDecisionTF
+            f_row(32, "DZ status", "Use a standard time-based chart", color.orange)
+
+
+// ============================================================================
+// 17. FORENSIC LOGGING (v6 log.*) — committed transitions only
+// ============================================================================
+
+if i_mode == BJUi.FORENSIC and stateChanged and confirmed
+    log.info("BJ-R7 {0}→{1} ep{2} epoch{3} ret={4} oiCoh={5} pulsesB={6} tier={7}",
+         str.tostring(stPrev), str.tostring(stNow), cur.id, nextEpochId, retentionOK, oiCoherent, pulsesB, str.tostring(tier))

@@ -1,0 +1,2541 @@
+// This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © BLACK JOHN — R8.3 FUSION (development candidate)
+// DEVELOPMENT CANDIDATE: see AUDIT_R8_3.md for changes, inherited claims, and limitations.
+// TradingView compilation and live behavior have not been verified.
+
+//@version=6
+// BLACK JOHN R8.3 FUSION — separate development candidate on top of R8.2.
+// R8.3 SCOPE (user-authorized): integrate Coinalyze-style crypto derivatives
+// data INSIDE the indicator, using TradingView's official crypto-derivative
+// metric tickers (same suffixes as TradingView's own "Request" library v3):
+//   <symbol>_OI      Open Interest (aggregable across venues: BINANCE/BYBIT/OKX)
+//   <symbol>_FR      Funding Rate          (close*100 = % per interval)
+//   <symbol>_LSR     Long/Short Ratio Accounts (close = ratio)
+//   <symbol>_LQBUY   Liquidations, buy side   (volume = contracts)
+//   <symbol>_LQSELL  Liquidations, sell side  (volume = contracts)
+//   <symbol>_PREMIUM Premium index            (close = %)
+// All feeds degrade gracefully: missing venues/symbols report MISSING and the
+// engine keeps its R8.2 behavior. OI feed health now carries the last fresh
+// tick up to oiAlignTolerance bars (0 = exact R8.2 per-bar match), which fixes
+// the UNVERIFIED flicker on lagging/gapped OI feeds.
+// NEW CONTEXT (display/JSON only, never mutates the structural state machine):
+// aggregated multi-venue OI change, funding percentile (HOT/COLD), accounts
+// L/S percentile (LONG_HEAVY/SHORT_HEAVY), liquidation-cascade detector
+// (LIQ_CASCADE event + alert), premium, optional 1m-intrabar CVD SIM proxy,
+// and N1/N2 Canonical context tags (supportive evidence only per Canonical
+// §0.7 — no standalone predictive claim is made from any of these feeds).
+// R8.2 noise-reduction evidence (causal Python replay, Binance UM 15m,
+// IDOLUSDT/BIRBUSDT/SOPHUSDT, 1500-bar window ending 2026-10-30) is inherited
+// unchanged: visible labels -67..-100%, RECOV-Q bounce 87-90%, pooled BRK2 82%.
+// Structural state is evaluated on confirmed chart candles, but the moving
+// history window, feed changes and missing bars can change replayed state.
+// Plan outcomes are hypothetical OHLC touches, not causal fills.
+// OHLCV/OI proxies cannot establish aggressor identity or institutional intent.
+// Liquidation/Funding/LSR feeds are exchange-reported aggregates, not order-flow
+// ground truth; CVD·SIM is an intrabar approximation, not true taker delta.
+// Compilation, live execution, realtime parity and predictive advantage are
+// unverified. Use standard time-based candles for research.
+
+indicator("BLACK JOHN R8.3 | MOBILE", "BJ R8.3 M", overlay = true,
+     max_bars_back = 5000, max_lines_count = 200, max_labels_count = 200,
+     max_boxes_count = 24)
+
+// ── 01  Inputs ─────────────────────────────────────────────────────────────
+string G1 = "01 | العرض"
+string viewMode = input.string("مبسط", "نمط العرض", options = ["مبسط", "تفصيلي"], group = G1)
+bool compactView = viewMode == "مبسط"
+string displaySide = input.string("تلقائي", "اتجاه الرسم المبسط", options = ["تلقائي", "LONG", "SHORT"], group = G1, tooltip = "التلقائي يختار أقرب مستوى صالح؛ ليس ترجيحًا لاتجاه السوق.")
+float visibleAtr = input.float(6.0, "أقصى بعد للرسم المبسط / ATR", minval = 1, maxval = 30, group = G1, tooltip = "مرشح عرض فقط؛ لا يغير الأحداث أو التنبيهات.")
+bool showPlanOverlay = input.bool(false, "رسم الخطة — في العرض التفصيلي", group = G1)
+bool showBoard = input.bool(true, "لوحة مراقبة موحدة", group = G1)
+string boardPosition = input.string("Top right", "موقع اللوحة", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = G1)
+bool showCanonical = input.bool(true, "خطوط القواعد والأسقف (الوجهان)", group = G1)
+bool showZones = input.bool(true, "مناطق الاختبار المجمدة", group = G1)
+bool showForming = input.bool(false, "الأسقف/الأرضيات المتشكلة", group = G1)
+bool showRetired = input.bool(false, "مستويات تاريخية باهتة", group = G1)
+int maxRetired = input.int(10, "الحد الأقصى للمستويات التاريخية", minval = 0, maxval = 30, group = G1)
+bool showEventLabels = input.bool(false, "علامات الأحداث المهمة", group = G1)
+int maxEventLabels = input.int(4, "الحد الأقصى لعلامات الأحداث", minval = 1, maxval = 40, group = G1)
+int labelRecentBars = input.int(300, "حد عمر العلامة بالشمعات (للجوال)", minval = 20, maxval = 2000, group = G1)
+bool showConfirmMarkers = input.bool(false, "علامة لحظة تفعيل المستوى", group = G1)
+
+string G2 = "02 | بنية الأساس (المشتركة للوجهين)"
+int historyBars = input.int(1500, "عمق بناء المحرك", minval = 150, maxval = 3500, group = G2)
+int baseBars = input.int(12, "نافذة القاعدة", minval = 8, maxval = 30, group = G2)
+float maxWidthAtr = input.float(4.2, "أقصى عرض / ATR", minval = 1.5, maxval = 10, step = 0.1, group = G2)
+float quietRangeRatio = input.float(0.92, "نسبة انضغاط المدى", minval = 0.4, maxval = 1.4, step = 0.02, group = G2)
+bool adaptiveBase = input.bool(true, "ميزانيات تكيفية بعد التقلب العالي (R6)", group = G2)
+int pivotLen = input.int(3, "Pivot بطيء للبذرة الهادئة", minval = 2, maxval = 8, group = G2)
+int fastPivotLen = input.int(2, "تأكيد Pivot المتأخر", minval = 1, maxval = 5, group = G2)
+float rebaseMinAtr = input.float(0.15, "أقل ترقية للمستوى / ATR", minval = 0.05, maxval = 1, step = 0.05, group = G2)
+int candidateExpiry = input.int(60, "انتهاء المرشح غير المسلح", minval = 20, maxval = 180, group = G2)
+int clusterStallBars = input.int(24, "انتظار منشأ العنقود", minval = 6, maxval = 120, group = G2)
+float clusterSpanAtr = input.float(6.0, "أقصى بعد قاعدة العنقود / ATR", minval = 2, maxval = 12, step = 0.5, group = G2)
+float volMultiple = input.float(1.8, "نبضة حجم / median24", minval = 1.1, maxval = 5, step = 0.1, group = G2)
+float rangeMultiple = input.float(1.2, "نبضة مدى / median24", minval = 1, maxval = 4, step = 0.1, group = G2)
+float breakAtr = input.float(0.10, "إغلاق خارج المستوى / ATR", minval = 0, maxval = 0.8, step = 0.05, group = G2)
+float nearAtr = input.float(0.55, "ضغط المستوى / ATR", minval = 0.1, maxval = 1.5, step = 0.05, group = G2)
+float closeLocationMin = input.float(0.70, "موضع إغلاق الاختراق/الانهيار", minval = 0.55, maxval = 0.95, step = 0.05, group = G2)
+
+string G2B = "02B | دقة R8.2 (تقليل ضوضاء الرسم)"
+float wickMinAtr = input.float(0.10, "أقل عمق فتيلة يُعد اختراقًا للمنطقة / ATR", minval = 0, maxval = 0.5, step = 0.05, group = G2B, tooltip = "الفتيلة يجب أن تتجاوز الحد السفلي/العلوي للمنطقة بهذا العمق على الأقل لتطلق WICK WATCH. 0 = سلوك R8.1 (أي اختراق ولو بنقطة واحدة). القياس: خفض أحداث الفتيلة السطحية بلا خسارة دقة.")
+bool robustZone = input.bool(true, "سقف عرض المنطقة بتقلب متين (med48)", group = G2B, tooltip = "نصف عرض منطقة الاختبار = zoneAtr × min(ATR، 1.25 × وسيط مدى 48 شمعة). يمنع تضخّم المناطق بعد صدمات التقلب. قياس (3 عملات): تضييق مناطق ما بعد الصدمة 57-81% دون تغيير المناطق الهادئة.")
+float robustZoneCap = input.float(1.25, "معامل سقف التقلب المتين", minval = 1.0, maxval = 2.0, step = 0.05, group = G2B)
+float brk2MinLegAtr = input.float(0.5, "BRK2: أقل ارتفاع لرِجل الاستمرار / ATR", minval = 0, maxval = 2, step = 0.1, group = G2B, tooltip = "يمنع BRK2 من رِجل استمرار ضحلة. قياس (3 عملات): مجمّعة 79%→82% على أحداث أقل بـ33% (BIRB 77→89%). 0 = سلوك R8.1.")
+int brk2MinAge = input.int(3, "BRK2: أقل عمر لهيكل الاستمرار (شموع)", minval = 0, maxval = 20, group = G2B)
+int brk2AfterFreeze = input.int(1, "BRK2: أقل شموع بعد تجميد الاستمرار", minval = 0, maxval = 10, group = G2B, tooltip = "يمنع BRK2 في نفس تتابع التجميد. 1 = يجب أن تمر شمعة واحدة على الأقل بعد التجميد.")
+bool recovDemandDefense = input.bool(true, "RECOV-Q: إغلاقات دفاع حاسمة فقط", group = G2B, tooltip = "لا تُحتسب إغلاقات الدفاع إلا إذا تجاوزت المستوى بهامش التأهيل وكانت إغلاق طلب/عرض حاسمًا. قياس (3 عملات): دقة ارتداد RECOV-Q من 74-82% إلى 87-90%.")
+int labelCooldown = input.int(8, "فاصل تهدئة التسميات (شموع)", minval = 0, maxval = 50, group = G2B, tooltip = "منع تكرار نفس صنف التسمية قبل هذا العدد من الشموع. يخص الرسم فقط ولا يغيّر الأحداث أو JSON.")
+int maxLabelsPerEpisode = input.int(2, "حد تسميات الصنف المتذبذب لكل حلقة", minval = 0, maxval = 10, group = G2B, tooltip = "يُطبق على WATCH·P/RECOV·Q/BASE LOSS/RECLAIM FAIL/REIGNITION·P ونظائرها SHORT. 0 = بلا حد.")
+int deepFailCooldown = input.int(24, "تهدئة إعادة الولادة بعد DEEP FAIL (شموع)", minval = 9, maxval = 96, group = G2B, tooltip = "R8.1 كان reclaimBars+6 = 9. إطالة الفاصل تقلل تدوير حلقات عكس الاتجاه.")
+bool contestLock = input.bool(false, "(تجريبي) قفل المستوى المتنازع عليه", group = G2B, tooltip = "بعد N فقدان إغلاق لنفس المحاولة أو استنفاد استعادات LATE-RECLAIM: تُعلّم المنطقة RETEST BROKEN نهائيًا وتتوقف أحداثها حتى نهاية الحلقة. القياس: يخفض الضوضاء أكثر لكنه أوقف تتبعًا هابطًا فعّالًا على SOPHUSDT — لذلك معطل افتراضيًا.")
+int contestMaxViol = input.int(3, "قفل التنازع: أقل عدد فقدانات للمحاولة", minval = 2, maxval = 10, group = G2B)
+int lateReclaimMax = input.int(1, "قفل التنازع: حد استعادات LATE-RECLAIM", minval = 0, maxval = 5, group = G2B, tooltip = "0 = غير محدود (سلوك R8.1 عند تعطيل القفل).")
+
+string G3 = "03 | الاستعادة وإعادة الاشتعال (SRR)"
+float zoneAtr = input.float(0.25, "نصف عرض منطقة الاختبار: ATR مجمد", minval = 0.05, maxval = 1, step = 0.05, group = G3)
+int reclaimBars = input.int(3, "مهلة استعادة الإغلاق", minval = 2, maxval = 10, group = G3)
+float confirmReclaimAtr = input.float(0.10, "هامش استعادة مؤهل / ATR مجمد", minval = 0, maxval = 0.8, step = 0.05, group = G3)
+int defendBars = input.int(2, "إغلاقات الدفاع بعد الاستعادة", minval = 1, maxval = 5, group = G3)
+float reigniteVol = input.float(1.40, "حجم تأكيد الاشتعال / median", minval = 1, maxval = 4, step = 0.1, group = G3)
+float reigniteRange = input.float(1.10, "مدى تأكيد الاشتعال / median", minval = 1, maxval = 3, step = 0.1, group = G3)
+int recoverMaxBars = input.int(16, "عمر نافذة إعادة الاشتعال", minval = 3, maxval = 60, group = G3)
+int deepLossBars = input.int(3, "إغلاقات متتالية عبر المرساة العميقة", minval = 2, maxval = 8, group = G3)
+float absorbAggr = input.float(1.2, "حجم البيع/الشراء العدواني لحدث N2 / median", minval = 0.8, maxval = 4, step = 0.1, group = G3)
+
+string G3S = "03S | محرك الاتجاه الهابط (جديد في R8)"
+bool enableShort = input.bool(true, "تشغيل محرك SHORT المناظر", group = G3S, tooltip = "نسخة SRR معكوسة بالكامل: سقف محمي فوق السعر، أرضية تتشكل ثم تتجمد، انهيار مغلق يقلب الأرضية إلى سقف قبول، واستعادة/إعادة اشتعال هابطة. لا يشارك أي حالة مع محرك LONG.")
+
+string G4 = "04 | خطط الصفقات (دفتر واحد للوجهين)"
+bool enablePlan = input.bool(true, "عرض خطة وتسجيل نتائجها", group = G4)
+string stopMode = input.string("Structural", "وقف الخطة الجديدة", options = ["Structural", "Acceptance"], group = G4, tooltip = "Structural: خلف القاعدة/السقف المحمي (قياس R7: +0.29R). Acceptance: خلف مستوى القبول مباشرة (أضيق وأكثر ضجيجًا).")
+float planStopAtr = input.float(0.25, "هامش الوقف المجمد / ATR", minval = 0.05, maxval = 1.5, step = 0.05, group = G4)
+float planT1R = input.float(1.0, "R1", minval = 0.25, maxval = 5, step = 0.25, group = G4)
+float planT2R = input.float(2.0, "R2", minval = 0.5, maxval = 8, step = 0.25, group = G4)
+int planExpiry = input.int(20, "انتهاء خطة لم تتفعل: شمعات", minval = 3, maxval = 100, group = G4)
+int planMaxHold = input.int(96, "أقصى مدة متابعة خطة متفعلة", minval = 12, maxval = 300, group = G4)
+float noChaseAtr = input.float(4.0, "تحذير المطاردة: ATR مجمد", minval = 1, maxval = 15, step = 0.5, group = G4)
+
+string G5 = "05 | البيانات والسياق"
+bool requestOI = input.bool(true, "سلسلة OI اختيارية", group = G5)
+bool strictOiProxy = input.bool(false, "اشتراط OI للأحداث Proxy", group = G5)
+float oiAdverseFactor = input.float(3.0, "فقد OI الجوهري / median noise", minval = 1, maxval = 8, step = 0.25, group = G5)
+int oiAlignTolerance = input.int(2, "تسامح توقيت OI (شموع؛ 0 = سلوك R8.2 حرفيًا)", minval = 0, maxval = 5, group = G5, tooltip = "يحمل آخر قراءة OI طازجة حتى هذا العدد من الشموع كي لا تومض حالة UNVERIFIED عند تغذية OI متأخرة أو منقطعة. 0 يعيد المطابقة الصارمة شمعة-بشمعة كما في R8.2.")
+bool enableHTF = input.bool(true, "سياق HTF مؤكّد فقط (غير مُعِيد للرسم)", group = G5)
+string htfTF = input.timeframe("240", "فريم السياق", options = ["60", "240", "D"], group = G5)
+
+string G5D = "05D | بيانات المشتقات — نمط Coinalyze (جديد R8.3)"
+bool enableDeriv = input.bool(true, "طبقة بيانات المشتقات", group = G5D, tooltip = "تجلب بيانات فعلية من رموز مقاييس مشتقات TradingView الرسمية: _FR التمويل، _LSR نسبة حسابات طويل/قصير، _LQBUY/_LQSELL التصفيات، _PREMIUM البريميوم، و_OI من بورات متعددة. طبقة سياق للعرض وJSON فقط — لا تغيّر آلة الحالة الهيكلية.")
+bool derivFR = input.bool(true, "معدل التمويل (_FR)", group = G5D)
+bool derivLSR = input.bool(true, "نسبة حسابات طويل/قصير (_LSR)", group = G5D)
+bool derivLiq = input.bool(true, "التصفيات (_LQBUY + _LQSELL)", group = G5D)
+bool derivPremium = input.bool(true, "مؤشر البريميوم (_PREMIUM)", group = G5D)
+bool derivAggOI = input.bool(true, "OI مجمّع عبر البورات", group = G5D, tooltip = "متوسط تغير OI على 8 شموع عبر Binance والبورات المختارة (وحدات كل بورة تُطبَّع إلى نسبة مئوية قبل التجميع). الرموز غير المدرجة في بورة تُتجاهل تلقائيًا.")
+string aggVenues = input.string("BYBIT,OKX", "بورات التجميع (مفصولة بفواصل، حتى 3)", group = G5D)
+float liqSpikeMult = input.float(4.0, "عتبة سلسلة التصفيات × وسيط غير الصفري", minval = 2, maxval = 20, step = 0.5, group = G5D, tooltip = "حدث LIQ_CASCADE يشتعل عندما يتجاوز حجم التصفيات في الشمعة هذا المضاعف من وسيط أعمدة التصفيات غير الصفرية خلال آخر 96 شمعة.")
+int liqCooldown = input.int(12, "فاصل حدث التصفيات (شموع)", minval = 1, maxval = 100, group = G5D)
+int rankBars = input.int(480, "نافذة مئينات FR/LSR (شموع)", minval = 120, maxval = 2000, group = G5D)
+float frHotPct = input.float(95.0, "مئين التمويل الساخن", minval = 50, maxval = 99, step = 1, group = G5D)
+float frColdPct = input.float(5.0, "مئين التمويل البارد", minval = 1, maxval = 50, step = 1, group = G5D)
+float lsrHeavyPct = input.float(80.0, "مئين ازدحام LSR", minval = 50, maxval = 99, step = 1, group = G5D, tooltip = "LSR عند أو فوق هذا المئين من تاريخه الخاص = ازدحام طويل (N1 داعم فقط — ليس إشارة شراء بذاته وفق القواعد القانونية §0.7).")
+bool derivCVD = input.bool(false, "CVD·SIM تقريبي (شمعات 1m داخل-الشمعة)", group = G5D, tooltip = "محاكاة تقريبية لدلتا الفرق بالتوزيع الاتجاهي لحجم شمعات 1m — ليست دلتا المنفذين الحقيقية كما في Coinalyze. بحثي فقط.")
+bool showDerivBoard = input.bool(true, "صفوف المشتقات في اللوحة", group = G5D)
+
+string G6 = "06 | رادار قائمة المراقبة (بحثي)"
+bool radarEnabled = input.bool(true, "رادار 48 شمعة (12 عملة افتراضيًا)", group = G6, tooltip = "مسافة السعر بوحدات ATR إلى قمة/قاع آخر 48 شمعة لكل عملة — مؤشر قرب فقط. الميزانية في R8.3: 12 رادار + HTF + OI + FR + LSR + LQ×2 + بريميوم + بورات تجميع (حتى 3) ≈ 22 طلبًا ≤ حد Pine الأقصى 40.")
+string radarSyms = input.string("BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT,AVAXUSDT,TRXUSDT,LTCUSDT,TONUSDT", "قائمة Binance USDT.P (مفصولة بفواصل)", group = G6)
+int radarLimit = input.int(12, "أقصى عدد طلبات الرادار", minval = 1, maxval = 20, group = G6)
+
+string G7 = "07 | الشبكة والقراءة السريعة (جديد في R8)"
+bool showFib = input.bool(false, "شبكة ارتداد فيبوناتشي للحلقة النشطة", group = G7, tooltip = "23.6/38.2/50/61.8% من رِجل الحلقة النشطة (القاعدة المحمية إلى السقف الفعّال — أو معكوسها في SHORT).")
+bool showMM = input.bool(false, "هدف الحركة المقاسة (MM) من مستوى القبول", group = G7, tooltip = "ارتفاع/انخفاض الرِجل المكسورة يُسقط من مستوى القبول الجديد (قياس R7: وسيط 3.5 ATR).")
+
+string G8 = "08 | المستويات الإحصائية (بحث)"
+bool showStatLevels = input.bool(false, "عرض الخطوط الإحصائية", group = G8)
+int statMinScore = input.int(55, "أقل درجة احترام لعرض مستوى", minval = 0, maxval = 100, group = G8)
+int statMaxShown = input.int(4, "أقصى عدد مستويات مرسومة", minval = 1, maxval = 8, group = G8)
+float statTouchAtr = input.float(0.25, "سماحية اللمسة / ATR", minval = 0.05, maxval = 0.8, step = 0.05, group = G8)
+float statBreakAtr = input.float(0.15, "تحقق كسر المستوى / ATR", minval = 0.05, maxval = 0.6, step = 0.05, group = G8)
+float statBounceAtr = input.float(1.0, "تأكيد ارتداد / ATR", minval = 0.3, maxval = 3, step = 0.1, group = G8)
+int statCooldown = input.int(6, "فاصل اللمسات", minval = 1, maxval = 20, group = G8)
+
+string G9 = "09 | التنبيهات"
+bool enableAlerts = input.bool(true, "تنبيه JSON موحد (كل شمعة مغلقة)", group = G9, tooltip = "أنشئ تنبيهًا واحدًا على المؤشر واختر (Any alert() function call) — يصلك JSON v2 يحمل الوجهين معًا.")
+
+// ── 02  Types & constants ──────────────────────────────────────────────────
+const int ST_OBS = 0
+const int ST_FORM = 1
+const int ST_ARM = 2
+const int ST_NEAR = 3
+const int ST_BREAK = 4
+const int ST_ACCEPT = 5
+const int ST_REARM = 6
+const int ST_RECOVERY = 7
+const int ST_CONT = 8
+const int ST_RESET = 9
+const int ST_FAIL = 10
+
+const int LV_VALID = 1
+const int LV_VIOLATION = 2
+const int LV_RECLAIM = 3
+const int LV_FAILED = 4
+const int LV_RETIRED = 5
+
+const int PLAN_PENDING = 1
+const int PLAN_ACTIVE = 2
+const int PLAN_STOP = 3
+const int PLAN_T2 = 4
+const int PLAN_EXPIRED = 5
+const int PLAN_MISSED = 6
+const int PLAN_AMBIG = 7
+
+// Long palette (R7.2 canonical).
+const color CB = #27956b
+const color CR = #bf454b
+const color CC = #447fbf
+const color CA = #19a08e
+const color CK = #b48a43
+const color CG = #88929e
+// Short palette (R8): ceiling red, frozen floor violet, acceptance pink, continuation steel.
+const color CSR = #c25a60
+const color CSV = #7e57c2
+const color CSA = #d81b60
+const color CSC = #5d8aa8
+const color CMM = #8e44ad
+
+type BJLevel
+    int id
+    int episodeId
+    int attemptId
+    float price
+    float upper
+    float lower
+    float birthAtr
+    int rawBar
+    int effectiveBar
+    int status = 1
+    int statusBar = 0
+    int breachBar = na
+    float minLow = na
+    int closesBelow = 0
+    int reclaimBar = na
+    int retestCount = 0
+    int lastTestBar = na
+    int defenseCount = 0
+    bool inTestZone = false
+    int lastWickRetestId = na
+
+type BJStatLevel
+    float price
+    int side
+    int kind
+    int bornBar
+    float formationVol
+    float compression
+    int touches = 0
+    int bounces = 0
+    int lastTouch = na
+    bool awaitingBounce = false
+    bool broken = false
+    float score = 0.0
+
+// kind: 1 long breakout, 2 long retest, 3 short breakdown, 4 short retest.
+type BJPlan
+    int id
+    int episodeId
+    int attemptId
+    int kind
+    float entry
+    float stop
+    float r1
+    float r2
+    float atrAtBirth
+    int bornBar
+    float anchorAtBirth
+    int status = 1
+    int triggeredBar = na
+    int exitBar = na
+    bool t1Touched = false
+
+f_state(int s) =>
+    switch s
+        ST_OBS => "OBS"
+        ST_FORM => "FORMING"
+        ST_ARM => "ARMED_PROXY"
+        ST_NEAR => "NEAR_PROXY"
+        ST_BREAK => "BREAK_PROXY"
+        ST_ACCEPT => "ACCEPTED_PROXY"
+        ST_REARM => "REARM"
+        ST_RECOVERY => "RECOVERY_WATCH"
+        ST_CONT => "CONTINUATION"
+        ST_RESET => "ACCEPTANCE_FAILED"
+        ST_FAIL => "HARD_BOUNDARY"
+        => "UNKNOWN"
+
+f_stateAr(int s) =>
+    switch s
+        ST_OBS => "مراقبة"
+        ST_FORM => "تشكل قاعدة"
+        ST_ARM => "مسلح"
+        ST_NEAR => "قرب اشتعال"
+        ST_BREAK => "اختراق مغلق"
+        ST_ACCEPT => "مقبول"
+        ST_REARM => "إعادة تسليح"
+        ST_RECOVERY => "مراقبة استعادة"
+        ST_CONT => "استمرار"
+        ST_RESET => "قبول فاشل"
+        ST_FAIL => "حد حلقة قاس"
+        => "غير معروف"
+
+f_planState(int s) =>
+    switch s
+        PLAN_PENDING => "PENDING"
+        PLAN_ACTIVE => "ACTIVE_MODEL"
+        PLAN_STOP => "STOP_TOUCHED"
+        PLAN_T2 => "T2_TOUCHED"
+        PLAN_EXPIRED => "EXPIRED"
+        PLAN_MISSED => "MISSED"
+        PLAN_AMBIG => "ORDER_UNKNOWN"
+        => "—"
+
+f_levelStatus(int s) =>
+    switch s
+        LV_VALID => "VALID"
+        LV_VIOLATION => "LOST?"
+        LV_RECLAIM => "RECLAIM"
+        LV_FAILED => "FAILED"
+        LV_RETIRED => "RETIRED"
+        => "—"
+
+f_append(string base, string v) =>
+    base == "" ? v : base + "|" + v
+
+f_value(float p) =>
+    na(p) ? "—" : str.tostring(p, format.mintick)
+
+f_jsonnum(float p) =>
+    na(p) ? "null" : str.tostring(p, "#0.################")
+
+f_setStatus(BJLevel lv, int s, int bar) =>
+    if s != lv.status
+        lv.statusBar := bar
+        lv.status := s
+    0
+
+f_htf() =>
+    float em = ta.ema(close, 50)
+    float a = ta.atr(14)
+    float lo = ta.lowest(low, 96)
+    float hi = ta.highest(high, 96)
+    int slope = na(em[8]) or na(a) or a <= 0 ? 0 : em > em[8] + 0.1 * a ? 1 : em < em[8] - 0.1 * a ? -1 : 0
+    float pos = hi > lo ? (close - lo) / (hi - lo) : 0.5
+    [slope[1], pos[1], a[1]]
+
+f_radar() =>
+    float a = ta.atr(14)
+    float lo = ta.lowest(low, 48)
+    float hi = ta.highest(high, 48)
+    float e = ta.ema(close, 50)
+    [a > 0 ? (close - lo) / a : na, a > 0 ? (hi - close) / a : na, e > e[6] ? 1 : -1]
+
+// Readiness verdict in plain language — the client's one-glance phrase.
+f_readyTag(float s) =>
+    s >= 80 ? "حالة متقدمة" : s >= 60 ? "تجهيز متقدم" : s >= 40 ? "تجهيز مبكر" : s >= 15 ? "مراقبة" : "خارج الرادار"
+
+f_readyColor(float s) =>
+    s >= 80 ? #e5484d : s >= 60 ? #dfa445 : s >= 40 ? #7fb3e0 : #88929e
+
+// ── 03  Persisted ledgers and render collections ───────────────────────────
+var array<BJLevel> levels = array.new<BJLevel>()
+var array<BJLevel> sLevels = array.new<BJLevel>()
+var array<BJStatLevel> stats = array.new<BJStatLevel>()
+var array<BJPlan> plans = array.new<BJPlan>()
+var array<line> retired = array.new<line>()
+// Only the current-status tail is extended; earlier segments remain bounded.
+var array<bool> retiredExtend = array.new<bool>()
+var array<line> live = array.new<line>()
+var array<box> zones = array.new<box>()
+var array<label> tags = array.new<label>()
+var array<label> eventLabels = array.new<label>()
+var int nextLevelId = 0
+var int nextPlanId = 0
+var int currentLevelIdx = na
+var int sCurrentLevelIdx = na
+var int lastPlanIdx = na
+
+f_statAdd(float price, int side, int kind, float volZ, float comp, float a) =>
+    if not na(price) and a > 0
+        bool merged = false
+        if array.size(stats) > 0
+            for j = 0 to array.size(stats) - 1
+                BJStatLevel level = array.get(stats, j)
+                if not level.broken and level.side == side and math.abs(price - level.price) <= 0.5 * a
+                    level.formationVol := math.max(level.formationVol, volZ)
+                    level.compression := math.max(level.compression, comp)
+                    merged := true
+                    break
+        if not merged
+            BJStatLevel newStat = BJStatLevel.new(price, side, kind, bar_index, volZ, comp)
+            array.push(stats, newStat)
+            if array.size(stats) > 24
+                BJStatLevel _oldStat = array.shift(stats)
+    0
+
+f_retireLevel(BJLevel lv, color col) =>
+    if not compactView and showCanonical and showRetired and maxRetired > 0 and not na(lv.price)
+        int seg2 = nz(lv.statusBar, lv.effectiveBar)
+        if seg2 > lv.effectiveBar
+            line l1 = line.new(lv.effectiveBar, lv.price, seg2, lv.price, color = color.new(CG, 72), style = line.style_dotted)
+            array.push(retired, l1)
+            array.push(retiredExtend, false)
+        line l2 = line.new(math.max(seg2, lv.effectiveBar), lv.price, bar_index + 3, lv.price, color = color.new(col, 62), style = line.style_dotted)
+        array.push(retired, l2)
+        array.push(retiredExtend, true)
+        while array.size(retired) > maxRetired * 2
+            line.delete(array.shift(retired))
+            array.shift(retiredExtend)
+    0
+
+f_retireBar(int born, float price, color col) =>
+    if not compactView and showCanonical and showRetired and maxRetired > 0 and not na(price)
+        line ln = line.new(nz(born, bar_index), price, bar_index + 3, price, color = color.new(col, 72), style = line.style_dotted)
+        array.push(retired, ln)
+        array.push(retiredExtend, true)
+        while array.size(retired) > maxRetired * 2
+            line.delete(array.shift(retired))
+            array.shift(retiredExtend)
+    0
+
+f_drawLine(int x, float y, color col, int width, bool dashed) =>
+    if not na(y)
+        line ln = line.new(nz(x, bar_index), y, bar_index + 3, y, color = col, width = width, style = dashed ? line.style_dashed : line.style_solid)
+        array.push(live, ln)
+    0
+
+f_drawSegment(int x1, int x2, float y, color col, int width, bool dashed) =>
+    if not na(y) and not na(x1) and not na(x2) and x2 > x1
+        line ln = line.new(x1, y, x2, y, color = col, width = width, style = dashed ? line.style_dashed : line.style_solid)
+        array.push(live, ln)
+    0
+
+f_tag(float y, string title, color col) =>
+    if not na(y)
+        label lb = label.new(bar_index + 3, y, title, color = color.new(col, 70), textcolor = color.white, style = label.style_label_left, size = size.tiny)
+        array.push(tags, lb)
+    0
+
+// ── R8.2 label governor: presentation-layer debounce only. Never changes
+// engine events, state, alerts payload or JSON. Keys are bounded by
+// (episodes x governed classes) within the engine window.
+var map<string, int> govLastBar = map.new<string, int>()
+var map<string, int> govEpCount = map.new<string, int>()
+
+f_govPass(string title, bool governed, int epId) =>
+    string key = (str.startswith(title, "S·") ? "S" : "L") + "|" + title
+    bool ok = true
+    if labelCooldown > 0
+        int lb = map.get(govLastBar, key)
+        if not na(lb) and bar_index - lb < labelCooldown
+            ok := false
+    if ok and governed and maxLabelsPerEpisode > 0
+        string ck = key + "|" + str.tostring(epId)
+        int c = map.get(govEpCount, ck)
+        if not na(c) and c >= maxLabelsPerEpisode
+            ok := false
+    if ok
+        map.put(govLastBar, key, bar_index)
+        string ck2 = key + "|" + str.tostring(epId)
+        int c2 = map.get(govEpCount, ck2)
+        map.put(govEpCount, ck2, na(c2) ? 1 : c2 + 1)
+    ok
+
+f_eventLabel(string title, bool above, color col, bool governed = false, int epId = 0) =>
+    if not compactView and showEventLabels and bar_index >= last_bar_index - labelRecentBars and f_govPass(title, governed, epId)
+        label lb = label.new(bar_index, above ? high : low, title, color = col, textcolor = color.white, style = above ? label.style_label_down : label.style_label_up, size = size.tiny)
+        array.push(eventLabels, lb)
+        if array.size(eventLabels) > maxEventLabels
+            label.delete(array.shift(eventLabels))
+    0
+
+f_confirmMarker(int x, float y, color col) =>
+    if showConfirmMarkers and not na(y) and not na(x)
+        label lb = label.new(x, y, "▸", color = color.new(col, 25), textcolor = color.white, style = label.style_label_right, size = size.tiny)
+        array.push(tags, lb)
+    0
+
+// ── 04  Data. Chart OHLCV directly; no self-timeframe security() call ─────
+string chartSymbol = ticker.standard(syminfo.tickerid)
+bool correctMarket = syminfo.prefix == "BINANCE" and str.endswith(syminfo.ticker, "USDT.P")
+int tfSec = timeframe.in_seconds(timeframe.period)
+bool main15m = tfSec == 900
+float tr = ta.tr(true)
+float atr = ta.atr(14)
+float medV = ta.median(volume[1], 24)
+float medR = ta.median((high - low)[1], 24)
+float med12 = ta.median((high - low)[1], 12)
+float med24 = ta.median((high - low)[1], 24)
+float med48 = ta.median((high - low)[1], 48)
+float vr = medV > 0 ? volume / medV : na
+float rr = medR > 0 ? (high - low) / medR : na
+float priorTop = ta.highest(high[1], baseBars)
+float priorBottom = ta.lowest(low[1], baseBars)
+float lowPreImpulse = ta.lowest(low[3], 10)
+float highPreImpulse = ta.highest(high[3], 10)
+float hi5 = ta.highest(high, 5)
+float lo5 = ta.lowest(low, 5)
+float recent5Low = lo5
+float recent5High = hi5
+float slowPivot = ta.pivotlow(low, pivotLen, pivotLen)
+float slowPivotHigh = ta.pivothigh(high, pivotLen, pivotLen)
+float fastPivHigh = ta.pivothigh(high, fastPivotLen, fastPivotLen)
+float fastPivLow = ta.pivotlow(low, fastPivotLen, fastPivotLen)
+float closeLoc = high > low ? (close - low) / (high - low) : 0.5
+bool decisive = close > open and closeLoc >= closeLocationMin
+bool decisiveDown = close < open and closeLoc <= 1.0 - closeLocationMin
+bool demandClose = closeLoc >= 0.55
+bool supplyClose = closeLoc <= 0.45
+bool pulse = not na(vr) and not na(rr) and vr >= volMultiple and rr >= rangeMultiple
+
+// ── R8.2 F9: robust retest-zone half width. Robust cap uses med48 (median
+// range of the previous 48 bars) so shock-inflated ATR cannot bloat zones.
+// a = the ATR the R8.1 call site already used (current atr for seeds/rebases/
+// BRK2 flips, the frozen acceptedAtr for the first-break acceptance flip).
+f_zoneHW(float a) =>
+    float w = zoneAtr * a
+    if robustZone and not na(med48) and med48 > 0
+        w := zoneAtr * math.min(a, robustZoneCap * med48)
+    w
+
+var int lastEpisodeEnd = na
+var int sLastEpisodeEnd = na
+int stallNow = na(lastEpisodeEnd) ? bar_index : bar_index - lastEpisodeEnd
+float stallRelax = adaptiveBase and stallNow > 48 ? 1.0 + math.min(1.0, (stallNow - 48) / 240.0) : 1.0
+bool elevatedRegime = not na(med12) and not na(med24) and med12 > 1.5 * med24
+float widthBudgetAtr = maxWidthAtr * (adaptiveBase and elevatedRegime ? 1.35 : 1.0) * (1.0 + (stallRelax - 1.0) * 0.50)
+float quietBudget = math.min(quietRangeRatio * (adaptiveBase and elevatedRegime ? 1.12 : 1.0) * (1.0 + (stallRelax - 1.0) * 0.35), 1.30)
+bool compressed = not na(atr) and atr > 0 and not na(priorTop) and not na(priorBottom) and priorTop > priorBottom and (priorTop - priorBottom) <= widthBudgetAtr * atr and not na(med48) and med48 > 0 and not na(med12) and med12 <= quietBudget * med48 and volume > 0 and high >= low and high >= math.max(open, close) and low <= math.min(open, close)
+bool srcOK = not na(open) and not na(high) and not na(low) and not na(close) and not na(volume) and volume > 0
+bool inWindow = bar_index >= last_bar_index - historyBars
+bool ready = bar_index >= 56 and atr > 0 and not na(medV) and not na(medR)
+
+// ── R8.3: OI with feed-health carry. The raw gaps_on request is unchanged;
+// oiAlignTolerance >= 1 carries the last fresh tick forward so a lagging or
+// gapped _OI feed no longer flips the engine's OI branch to UNVERIFIED.
+// Tolerance 0 reproduces R8.2's strict per-bar timestamp match exactly.
+float oi = na
+int oiStamp = na
+if requestOI
+    // Request sufficient available history for the path-dependent engine, not just 60 bars.
+    [oiRaw, oiTimeRaw] = request.security(chartSymbol + "_OI", timeframe.period, [close, time], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    oi := oiRaw
+    oiStamp := oiTimeRaw
+var float oiCarry = na
+var int oiCarryBar = na
+bool oiFreshTick = requestOI and not na(oi) and oi > 0
+if oiFreshTick
+    oiCarry := oi
+    oiCarryBar := bar_index
+int oiAge = na(oiCarryBar) ? na : bar_index - oiCarryBar
+bool oiStrictOk = requestOI and not na(oi) and oi > 0 and oiStamp == time
+bool oiCarryOk = requestOI and oiAlignTolerance > 0 and not na(oiCarry) and oiCarry > 0 and not na(oiAge) and oiAge <= oiAlignTolerance
+bool oiTolOk = oiAlignTolerance <= 0 ? oiStrictOk : oiCarryOk
+float oiEff = oiAlignTolerance <= 0 ? oi : oiTolOk ? oiCarry : na
+float oiDelta = oiEff - oiEff[1]
+float oiNoise = ta.median(math.abs(oiDelta)[1], 24)
+bool oiAligned = requestOI and oiTolOk and not na(oiEff[12]) and oiEff[12] > 0 and not na(oiEff[8]) and oiEff[8] > 0 and not na(oiNoise)
+bool adverseOI = oiAligned and oiNoise > 0 and oiEff - oiEff[8] <= -oiAdverseFactor * oiNoise
+bool oiGate = (not strictOiProxy or oiAligned) and (not oiAligned or not adverseOI)
+string oiHealth = not requestOI ? "DISABLED" : na(oiCarry) ? "MISSING" : not oiAligned ? (oiAlignTolerance > 0 and (na(oiAge) or oiAge > oiAlignTolerance) ? "STALE" : "UNVERIFIED") : "LIVE"
+string oiState = not requestOI ? "DISABLED" : na(oiCarry) ? "MISSING" : not oiAligned ? (oiHealth == "STALE" ? "STALE" : "UNVERIFIED") : adverseOI ? "DELEVERAGING_PROXY" : oiEff > oiEff[8] ? "BUILD_PROXY" : "RETENTION_PROXY"
+
+// ── R8.3: derivatives context layer (official TV crypto-derivative tickers).
+// Feeds: _FR (funding, close*100 = % per interval), _LSR (accounts L/S ratio),
+// _LQBUY/_LQSELL (liquidation volume in contracts), _PREMIUM (index premium %).
+// gaps_off carries the last known value for the steppy FR/LSR/premium feeds;
+// liquidation volume uses gaps_on (a per-bar quantity must not be forwarded).
+// Every feed degrades to na/MISSING when the symbol is not listed — the
+// structural engine never depends on this layer.
+float frPct = na
+float lsr = na
+float lqBuyV = na
+float lqSellV = na
+float premPct = na
+var bool lqSeen = false
+if enableDeriv
+    if derivFR
+        float frRaw = request.security(chartSymbol + "_FR", timeframe.period, close, gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+        if not na(frRaw)
+            frPct := frRaw * 100.0
+    if derivLSR
+        float lsrRaw = request.security(chartSymbol + "_LSR", timeframe.period, close, gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+        if not na(lsrRaw)
+            lsr := lsrRaw
+    if derivLiq
+        float lqB = request.security(chartSymbol + "_LQBUY", timeframe.period, volume, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+        float lqS = request.security(chartSymbol + "_LQSELL", timeframe.period, volume, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+        if not na(lqB) or not na(lqS)
+            lqSeen := true
+            lqBuyV := nz(lqB)
+            lqSellV := nz(lqS)
+    if derivPremium
+        float premRaw = request.security(chartSymbol + "_PREMIUM", timeframe.period, close, gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+        if not na(premRaw)
+            premPct := premRaw
+
+// Own-history percentile ranks (bounded loops, na-skipped). A feed's own
+// distribution is the only honest yardstick for "extreme" on small alts.
+float frPctRank = na
+float lsrPctRank = na
+int rankWin = 0
+if enableDeriv and bar_index > 20
+    rankWin := math.min(rankBars, bar_index)
+if rankWin > 0
+    if not na(frPct)
+        int frBelow = 0
+        int frCnt = 0
+        for i = 1 to rankWin
+            float h = frPct[i]
+            if not na(h)
+                frCnt += 1
+                if frPct > h
+                    frBelow += 1
+        frPctRank := frCnt > 0 ? 100.0 * frBelow / frCnt : na
+    if not na(lsr)
+        int lsrBelow = 0
+        int lsrCnt = 0
+        for i = 1 to rankWin
+            float h2 = lsr[i]
+            if not na(h2)
+                lsrCnt += 1
+                if lsr > h2
+                    lsrBelow += 1
+        lsrPctRank := lsrCnt > 0 ? 100.0 * lsrBelow / lsrCnt : na
+float frAprPct = not na(frPct) ? frPct * 3.0 * 365.0 : na  // assumes the 8h funding interval
+string frState = na(frPct) ? "MISSING" : na(frPctRank) ? "—" : frPctRank >= frHotPct ? "HOT" : frPctRank <= frColdPct ? "COLD" : "NEUTRAL"
+string lsrState = na(lsr) ? "MISSING" : na(lsrPctRank) ? "—" : lsrPctRank >= lsrHeavyPct ? "LONG_HEAVY" : lsrPctRank <= 100.0 - lsrHeavyPct ? "SHORT_HEAVY" : "BALANCED"
+
+// Liquidations: rolling 6h (24 bars) volume in contracts and estimated USD
+// (contracts x close — an approximation, not a settled notional), plus a
+// cascade detector vs the median of NON-ZERO bars only (liquidations are
+// sparse; a plain median would collapse to zero).
+float liqTotal = enableDeriv and derivLiq and lqSeen ? nz(lqBuyV) + nz(lqSellV) : na
+float liqBuy6hRaw = math.sum(nz(lqBuyV), 24)
+float liqSell6hRaw = math.sum(nz(lqSellV), 24)
+float liqBuy6h = lqSeen ? liqBuy6hRaw : na
+float liqSell6h = lqSeen ? liqSell6hRaw : na
+float liq6hUsd = lqSeen ? (liqBuy6hRaw + liqSell6hRaw) * close : na
+var array<float> liqHist = array.new<float>()
+float liqMedNZ = na
+// Median is computed BEFORE this bar's value is pushed, so the cascade
+// detector always compares the current bar against prior history only
+// (no self-inclusion, clean causality on the confirming tick).
+if array.size(liqHist) > 0
+    array<float> liqNonZero = array.new<float>()
+    for i = 0 to array.size(liqHist) - 1
+        float v = array.get(liqHist, i)
+        if v > 0
+            array.push(liqNonZero, v)
+    if array.size(liqNonZero) >= 12
+        array.sort(liqNonZero)
+        liqMedNZ := array.get(liqNonZero, array.size(liqNonZero) / 2)
+if barstate.isconfirmed and not na(liqTotal)  // arrays are references: commit once per closed bar only
+    array.push(liqHist, liqTotal)
+    if array.size(liqHist) > 96
+        array.shift(liqHist)
+
+// Aggregated multi-venue OI change (8 bars). Venue OI units differ (contracts
+// vs coin vs USD notional), so each venue is normalized to its own % change
+// BEFORE averaging — never summed in raw units. Binance counts only when its
+// own feed is aligned; venues without the symbol are skipped silently.
+float aggOIchg = na
+int aggN = 0
+if enableDeriv and derivAggOI
+    float aggChgSum = 0.0
+    if oiAligned and oiEff[8] > 0
+        aggChgSum += oiEff / oiEff[8] - 1.0
+        aggN += 1
+    array<string> venues = str.split(str.replace(aggVenues, " ", ""), ",")
+    int nv = math.min(array.size(venues), 3)
+    if nv > 0
+        for i = 0 to nv - 1
+            string ven = str.upper(array.get(venues, i))
+            if ven != "" and ven != syminfo.prefix
+                [oiV, oiV8] = request.security(ven + ":" + syminfo.ticker + "_OI", timeframe.period, [close, close[8]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+                if not na(oiV) and oiV > 0 and not na(oiV8) and oiV8 > 0
+                    aggChgSum += oiV / oiV8 - 1.0
+                    aggN += 1
+    aggOIchg := aggN > 0 ? aggChgSum / aggN : na
+
+// CVD SIM (optional, research only): direction-weighted 1m intrabar volume —
+// an approximation of taker delta, committed once per closed bar.
+var float cvdSim = 0.0
+float cvdDeltaBar = 0.0
+if enableDeriv and derivCVD and tfSec > 60  // strictly higher than 1m: lower-tf request must be BELOW the chart tf
+    [vArr, oArr, cArr, hArr, lArr] = request.security_lower_tf(chartSymbol, "1", [volume, open, close, high, low], ignore_invalid_symbol = true)
+    if array.size(vArr) > 0
+        for i = 0 to array.size(vArr) - 1
+            float hh = array.get(hArr, i)
+            float ll = array.get(lArr, i)
+            float cc = array.get(cArr, i)
+            float vv = array.get(vArr, i)
+            if hh > ll and not na(vv)
+                cvdDeltaBar += vv * (2.0 * cc - hh - ll) / (hh - ll)
+if barstate.isconfirmed
+    cvdSim += cvdDeltaBar
+float cvdEma = ta.ema(cvdDeltaBar, 8)
+int cvdSlope = enableDeriv and derivCVD ? (na(cvdEma) ? 0 : cvdEma > 0 ? 1 : -1) : 0
+
+// Feed census for the dashboard/JSON quality string.
+int derivFeeds = (requestOI and oiAligned ? 1 : 0) + (not na(frPct) ? 1 : 0) + (not na(lsr) ? 1 : 0) + (lqSeen ? 1 : 0) + (not na(premPct) ? 1 : 0)
+string derivQuality = not enableDeriv ? "OFF" : derivFeeds >= 4 ? "مباشر" : derivFeeds >= 2 ? "جزئي" : derivFeeds >= 1 ? "ضعيف" : "لا تغذية"
+
+int htfSlope = na
+float htfPos = na
+float htfAtr = na
+bool htfValid = tfSec < timeframe.in_seconds(htfTF)
+if enableHTF and htfValid
+    [hsl, hpos, hatr] = request.security(chartSymbol, htfTF, f_htf(), lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+    htfSlope := hsl
+    htfPos := hpos
+    htfAtr := hatr
+
+var array<string> radarNames = array.new<string>()
+var array<float> radarDistances = array.new<float>()
+if radarEnabled
+    array.clear(radarNames)
+    array.clear(radarDistances)
+    array<string> syms = str.split(str.replace(radarSyms, " ", ""), ",")
+    int nr = math.min(array.size(syms), radarLimit)
+    if nr > 0
+        for i = 0 to nr - 1
+            string sym = array.get(syms, i)
+            if sym != "" and sym != str.replace(syminfo.ticker, ".P", "")
+                [dlo, dhi, slopeR] = request.security("BINANCE:" + sym + ".P", timeframe.period, f_radar(), lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true, calc_bars_count = 100)
+                if not na(dlo) and not na(dhi)
+                    array.push(radarNames, sym + (dhi < dlo ? " ▲" : " ▼"))
+                    array.push(radarDistances, math.min(dlo, dhi))
+
+// ── 05  Persistent structural state — LONG engine ─────────────────────────
+var int state = ST_OBS
+var int episodeId = 0
+var int attemptId = 0
+var int retestId = 0
+var int reignitionId = 0
+var int bornBar = na
+var int birthPath = 0
+var int blockedUntil = na
+var float originalBase = na
+var int originalBar = na
+var float protectedBase = na
+var int protectedBar = na
+var float protectedAtr = na
+var float formingCeil = na
+var int formingBar = na
+var float frozenCeil = na
+var int frozenBar = na
+var float frozenAtr = na
+var bool firstArmed = false
+var int lastPulseBar = na
+var int previousPulseBar = na
+var bool nearIssued = false
+var bool rearmIssued = false
+var int ceilingTouches = 0
+var int lastCeilTest = na
+var bool inCeilZone = false
+var float postTouchLow = na
+var float lastPullback = na
+var bool shrinkingPullbacks = false
+var bool hasBreak = false
+var int breakBar = na
+var float acceptedBase = na
+var float acceptedAtr = na
+var int acceptedEffectiveBar = na
+var float continuationCeil = na
+var int continuationBar = na
+var bool continuationFrozen = false
+var bool violationActive = false
+var int violationBar = na
+var bool acceptanceFailed = false
+var float breachMinimum = na
+var int closesBelow = 0
+var int deepBelowCount = 0
+var bool recoveryActive = false
+var bool recoveryQualified = false
+var bool reignitionConfirmed = false
+var int recoveryStartBar = na
+var int firstWatchBar = na
+var int defenseCount = 0
+var int lastAbsorbBar = na
+var int lastProcessed = na
+var string lastEvent = "NONE"
+var int lastEventBar = na
+var array<bool> pulseHistory = array.new<bool>(8, false)
+// R8.2: continuation-freeze bar (BRK2 age gate) + contested-attempt lock (F11).
+var int contFreezeBar = na
+var int violCount = 0
+var bool attemptTerminal = false
+var int lateReclaimCycles = 0
+// R8 measured-move target of the latest broken leg (long).
+var float mmTarget = na
+var int mmBar = na
+// R7 conversion instrumentation (measured on THIS chart, proxy sample).
+var int armCount = 0
+var int breakCount = 0
+
+// ── 05S  Persistent structural state — SHORT engine (R8 mirror) ───────────
+var int sState = ST_OBS
+var int sEpisodeId = 0
+var int sAttemptId = 0
+var int sRetestId = 0
+var int sReignitionId = 0
+var int sBornBar = na
+var int sBirthPath = 0
+var int sBlockedUntil = na
+var float sOriginalCeil = na
+var int sOriginalBar = na
+var float sProtectedCeil = na
+var int sProtectedBar = na
+var float sProtectedAtr = na
+var float sFormingFloor = na
+var int sFormingBar = na
+var float sFrozenFloor = na
+var int sFrozenBar = na
+var float sFrozenAtr = na
+var bool sFirstArmed = false
+var bool sNearIssued = false
+var bool sRearmIssued = false
+var int sFloorTouches = 0
+var bool sInFloorZone = false
+var float sPostTouchHigh = na
+var float sLastRally = na
+var bool sShrinkingRallies = false
+var bool sHasBreak = false
+var int sBreakBar = na
+var float sAcceptedCeil = na
+var float sAcceptedAtr = na
+var int sAcceptedEffectiveBar = na
+var float sContinuationFloor = na
+var int sContinuationBar = na
+var bool sContinuationFrozen = false
+var bool sViolationActive = false
+var int sViolationBar = na
+var bool sAcceptanceFailed = false
+var int sClosesAbove = 0
+var int sDeepAboveCount = 0
+var bool sRecoveryActive = false
+var bool sRecoveryQualified = false
+var bool sReigniteConfirmed = false
+var int sRecoveryStartBar = na
+var int sDefenseCount = 0
+var int sLastAbsorbBar = na
+var float sMmTarget = na
+var int sMmBar = na
+// R8.2 (short mirror)
+var int sContFreezeBar = na
+var int sViolCount = 0
+var bool sAttemptTerminal = false
+var int sLateReclaimCycles = 0
+
+// Event pulses are cleared on EVERY evaluation, not just on process bars.
+bool evArm = false
+bool evNear = false
+bool evBreak = false
+bool evBreak2 = false
+bool evBaseLoss = false
+bool evWickBreach = false
+bool evReclaim = false
+bool evReclaimFailed = false
+bool evWatch = false
+bool evQualified = false
+bool evReignite = false
+bool evBoundary = false
+bool evRebase = false
+bool evRebaseAccept = false
+bool evRearm = false
+bool evAbsorb = false
+bool evStopTouched = false
+bool evPlanUnknown = false
+bool evContested = false
+string events = ""
+// Short-side event pulses.
+bool evSArm = false
+bool evSNear = false
+bool evSBreak = false
+bool evSBreak2 = false
+bool evSCeilLoss = false
+bool evSWickBreach = false
+bool evSReclaim = false
+bool evSReclaimFailed = false
+bool evSWatch = false
+bool evSQualified = false
+bool evSReignite = false
+bool evSBoundary = false
+bool evSRebase = false
+bool evSRebaseAccept = false
+bool evSRearm = false
+bool evSAbsorb = false
+bool evSContested = false
+string sEvents = ""
+string planEvents = ""
+
+bool process = barstate.isconfirmed and srcOK and ready and inWindow and (na(lastProcessed) or bar_index != lastProcessed)
+
+// ── R8.3 derivatives event flags. alertcondition() requires global scope, so
+// the flags live here and are assigned only on confirmed bars inside the
+// process block. This is a context layer — it never mutates engine state. ──
+bool evLiqCascade = false
+int liqCascadeSide = 0
+string derivEvents = ""
+bool n1Crowd = false
+bool n2SqueezeFuel = false
+var int liqLastEvtBar = na
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 06  ENGINE CORE — deterministic staged pipeline, ONE ledger, TWO engines.
+//  S0 plan ledger -> S1 stat store -> S2 pulse/birth(L) -> S3 transitions(L)
+//  -> S4/S5 retest/violation/recovery(L) -> S6 anchor/qualification(L)
+//  -> S7 ARM/NEAR(L) -> S8 state priority(L) -> S9 boundary(L) -> S10 eviction(L)
+//  then the mirrored SHORT pipeline S2S..S10S. Closed candles only.
+// ═══════════════════════════════════════════════════════════════════════════
+if process
+    lastProcessed := bar_index
+
+    // ── S0: update previously-born trade plans (never born-bar triggers) ──
+    if array.size(plans) > 0
+        for pi = 0 to array.size(plans) - 1
+            BJPlan p = array.get(plans, pi)
+            bool pShort = p.kind >= 3
+            int previousStatus = p.status
+            bool previousT1 = p.t1Touched
+            if bar_index > p.bornBar
+                if p.status == PLAN_PENDING
+                    bool entryCross = pShort ? (high >= p.entry and low <= p.entry and (p.kind != 3 or (close <= p.entry and decisiveDown and pulse))) : (low <= p.entry and high >= p.entry and (p.kind != 1 or (close >= p.entry and decisive and pulse)))
+                    bool jumpedPast = pShort ? high < p.entry - noChaseAtr * p.atrAtBirth : low > p.entry + noChaseAtr * p.atrAtBirth
+                    if bar_index > p.bornBar + planExpiry
+                        p.status := PLAN_EXPIRED
+                        p.exitBar := bar_index
+                    else if jumpedPast
+                        p.status := PLAN_MISSED
+                        p.exitBar := bar_index
+                    else if entryCross
+                        p.triggeredBar := bar_index
+                        bool stopHit0 = pShort ? high >= p.stop : low <= p.stop
+                        bool r1Hit0 = pShort ? low <= p.r1 : high >= p.r1
+                        if stopHit0 or r1Hit0
+                            p.status := PLAN_AMBIG
+                            p.exitBar := bar_index
+                            evPlanUnknown := true
+                            if pShort
+                                sEvents := f_append(sEvents, "ENTRY_ORDER_UNKNOWN")
+                            else
+                                events := f_append(events, "ENTRY_ORDER_UNKNOWN")
+                        else
+                            p.status := PLAN_ACTIVE
+                else if p.status == PLAN_ACTIVE
+                    bool stopHit = pShort ? high >= p.stop : low <= p.stop
+                    bool r1Hit = pShort ? low <= p.r1 : high >= p.r1
+                    bool r2Hit = pShort ? low <= p.r2 : high >= p.r2
+                    if stopHit and (r1Hit or r2Hit)
+                        p.status := PLAN_AMBIG
+                        p.exitBar := bar_index
+                        evPlanUnknown := true
+                        if pShort
+                            sEvents := f_append(sEvents, "STOP_TARGET_ORDER_UNKNOWN")
+                        else
+                            events := f_append(events, "STOP_TARGET_ORDER_UNKNOWN")
+                    else if stopHit
+                        p.status := PLAN_STOP
+                        p.exitBar := bar_index
+                        evStopTouched := true
+                        if pShort
+                            sEvents := f_append(sEvents, "MODEL_STOP_TOUCHED")
+                        else
+                            events := f_append(events, "MODEL_STOP_TOUCHED")
+                    else if r2Hit
+                        p.status := PLAN_T2
+                        p.t1Touched := true
+                        p.exitBar := bar_index
+                        if pShort
+                            sEvents := f_append(sEvents, "MODEL_T2_TOUCHED")
+                        else
+                            events := f_append(events, "MODEL_T2_TOUCHED")
+                    else if r1Hit and not p.t1Touched
+                        p.t1Touched := true
+                        if pShort
+                            sEvents := f_append(sEvents, "MODEL_T1_TOUCHED")
+                        else
+                            events := f_append(events, "MODEL_T1_TOUCHED")
+                    if p.status == PLAN_ACTIVE and bar_index > p.triggeredBar + planMaxHold
+                        p.status := PLAN_EXPIRED
+                        p.exitBar := bar_index
+
+            if p.status != previousStatus or p.t1Touched != previousT1
+                string transition = '{"id":' + str.tostring(p.id) + ',"kind":' + str.tostring(p.kind) + ',"from":"' + f_planState(previousStatus) + '","status":"' + f_planState(p.status) + '","t1":' + (p.t1Touched ? "true" : "false") + '}'
+                planEvents := planEvents == "" ? transition : planEvents + "," + transition
+                if pShort and sEvents == ""
+                    sEvents := f_append(sEvents, "PLAN_STATUS_CHANGED")
+                else if not pShort and events == ""
+                    events := f_append(events, "PLAN_STATUS_CHANGED")
+
+    // ── S1: statistical respect store (research; never feeds the canon) ──
+    float volZ = na(vr) ? 0.0 : math.max(0, math.min(1, (vr - 1) / 2.5))
+    float compZ = na(med48) or med48 <= 0 ? 0.5 : math.max(0, math.min(1, 1 - med12 / (quietRangeRatio * med48)))
+    if not na(fastPivLow)
+        f_statAdd(fastPivLow, 1, 1, volZ, compZ, atr)
+    if not na(fastPivHigh)
+        f_statAdd(fastPivHigh, -1, 2, volZ, compZ, atr)
+    if array.size(stats) > 0
+        for si = 0 to array.size(stats) - 1
+            BJStatLevel sl = array.get(stats, si)
+            if not sl.broken
+                bool touched = low <= sl.price + statTouchAtr * atr and high >= sl.price - statTouchAtr * atr
+                bool broken = sl.side == 1 ? close < sl.price - statBreakAtr * atr : close > sl.price + statBreakAtr * atr
+                if broken
+                    sl.broken := true
+                else
+                    if touched and (na(sl.lastTouch) or bar_index - sl.lastTouch >= statCooldown)
+                        sl.touches += 1
+                        sl.lastTouch := bar_index
+                        sl.awaitingBounce := true
+                    bool bounce = sl.side == 1 ? close >= sl.price + statBounceAtr * atr : close <= sl.price - statBounceAtr * atr
+                    if bounce and sl.awaitingBounce and not na(sl.lastTouch) and bar_index - sl.lastTouch <= 12
+                        sl.bounces += 1
+                        sl.awaitingBounce := false
+                    if not na(sl.lastTouch) and bar_index - sl.lastTouch > 12
+                        sl.awaitingBounce := false
+                float kWeight = sl.kind == 2 ? 0.60 : 0.55
+                float tWeight = sl.touches < 2 ? sl.touches * 4.0 : 20 + math.min(sl.touches - 2, 2) * 5
+                sl.score := math.max(0, math.min(100, 63.6 * kWeight + 27.3 * sl.formationVol + 9.1 * sl.compression + tWeight + math.min(sl.bounces, 3) * 8))
+
+    // ── S2: pulse evidence + LONG episode birth ──
+    array.push(pulseHistory, pulse)
+    bool _pulseOld = array.shift(pulseHistory)
+    int pulseCount8 = 0
+    if array.size(pulseHistory) > 0
+        for k = 0 to array.size(pulseHistory) - 1
+            if array.get(pulseHistory, k)
+                pulseCount8 += 1
+    bool impulseActive = pulseCount8 >= 3 and hi5 - lo5 >= 3.0 * atr
+    if pulse
+        previousPulseBar := lastPulseBar
+        lastPulseBar := bar_index
+    bool clustered = (not na(previousPulseBar) and bar_index - previousPulseBar <= 5) or (not na(lastPulseBar) and bar_index - lastPulseBar <= 8 and nz(vr, 0) >= 2.5)
+    bool renewed = not na(lastPulseBar) and bar_index - lastPulseBar <= 8
+    bool recentlyActive = not na(lastPulseBar) and bar_index - lastPulseBar <= 12
+
+    bool active = not na(originalBase) and not na(protectedBase)
+    bool mayBirth = na(blockedUntil) or bar_index > blockedUntil
+    int stall = na(lastEpisodeEnd) ? bar_index : bar_index - lastEpisodeEnd
+    int birthKind = 0
+    if not active and mayBirth
+        if compressed and close >= priorBottom and close <= priorTop and demandClose
+            birthKind := 1
+        else if impulseActive and not na(lowPreImpulse) and close > lowPreImpulse + 0.3 * atr
+            birthKind := 2
+        else if stall >= clusterStallBars and not na(fastPivLow) and close >= fastPivLow and priorTop - fastPivLow <= clusterSpanAtr * atr and demandClose
+            birthKind := 3
+    if birthKind != 0
+        episodeId += 1
+        attemptId := 0
+        retestId := 0
+        reignitionId := 0
+        birthPath := birthKind
+        bornBar := bar_index
+        float baseWidth = nz(priorTop - priorBottom, 0.0)
+        float baseCandidate = birthKind == 1 ? (not na(slowPivot) and priorBottom <= slowPivot and slowPivot <= priorBottom + 0.5 * baseWidth ? slowPivot : recent5Low) : birthKind == 2 ? lowPreImpulse : fastPivLow
+        originalBase := baseCandidate
+        originalBar := bar_index
+        if birthKind == 2
+            for j = 3 to 12
+                if low[j] == lowPreImpulse
+                    originalBar := bar_index - j
+                    break
+        else if birthKind == 3
+            originalBar := bar_index - fastPivotLen
+        protectedBase := baseCandidate
+        protectedBar := bar_index
+        protectedAtr := atr
+        formingCeil := birthKind == 2 ? hi5 : math.max(priorTop, high)
+        formingBar := bar_index
+        frozenCeil := na
+        frozenBar := na
+        frozenAtr := na
+        firstArmed := false
+        nearIssued := false
+        rearmIssued := false
+        ceilingTouches := 0
+        lastCeilTest := na
+        inCeilZone := false
+        postTouchLow := na
+        lastPullback := na
+        shrinkingPullbacks := false
+        hasBreak := false
+        breakBar := na
+        acceptedBase := na
+        acceptedAtr := na
+        acceptedEffectiveBar := na
+        continuationCeil := na
+        continuationBar := na
+        continuationFrozen := false
+        violationActive := false
+        violationBar := na
+        acceptanceFailed := false
+        breachMinimum := na
+        closesBelow := 0
+        deepBelowCount := 0
+        recoveryActive := false
+        recoveryQualified := false
+        reignitionConfirmed := false
+        recoveryStartBar := na
+        firstWatchBar := na
+        defenseCount := 0
+        lastAbsorbBar := na
+        mmTarget := na
+        mmBar := na
+        contFreezeBar := na
+        violCount := 0
+        attemptTerminal := false
+        lateReclaimCycles := 0
+        state := ST_FORM
+        nextLevelId += 1
+        BJLevel seed = BJLevel.new(nextLevelId, episodeId, 0, protectedBase, protectedBase + f_zoneHW(atr), protectedBase - f_zoneHW(atr), atr, originalBar, bar_index, LV_VALID, bar_index)
+        array.push(levels, seed)
+        currentLevelIdx := array.size(levels) - 1
+        events := f_append(events, "EPISODE_BIRTH")
+
+    active := not na(originalBase) and not na(protectedBase)
+
+    // ── S3: LONG LEVEL TRANSITIONS (deterministic order) ──
+    bool firstBreak = false
+    if active
+        float preBase = hasBreak ? acceptedBase : protectedBase
+        float preAtr = hasBreak ? acceptedAtr : protectedAtr
+        if acceptanceFailed and not attemptTerminal and not na(preBase) and not na(preAtr) and close >= preBase + confirmReclaimAtr * preAtr
+            acceptanceFailed := false
+            BJLevel lv0 = array.get(levels, currentLevelIdx)
+            f_setStatus(lv0, LV_RECLAIM, bar_index)
+            lv0.reclaimBar := bar_index
+            evReclaim := true
+            events := f_append(events, "LATE_RECLAIM_OBSERVED")
+            lateReclaimCycles += 1
+            recoveryActive := true
+            recoveryQualified := false
+            reignitionConfirmed := false
+            recoveryStartBar := bar_index
+            firstWatchBar := bar_index
+            reignitionId += 1
+            defenseCount := 0
+            evWatch := true
+            events := f_append(events, "REIGNITION_WATCH")
+
+        if not firstArmed and not hasBreak and high > nz(formingCeil, high)
+            formingCeil := high
+            formingBar := bar_index
+
+        if not hasBreak and not violationActive and not acceptanceFailed and not recoveryActive and not na(fastPivLow) and fastPivLow > protectedBase + rebaseMinAtr * atr and close >= fastPivLow
+            f_retireLevel(array.get(levels, currentLevelIdx), CB)
+            protectedBase := fastPivLow
+            protectedBar := bar_index
+            protectedAtr := atr
+            nextLevelId += 1
+            BJLevel raised = BJLevel.new(nextLevelId, episodeId, attemptId, protectedBase, protectedBase + f_zoneHW(atr), protectedBase - f_zoneHW(atr), atr, bar_index - fastPivotLen, bar_index, LV_VALID, bar_index)
+            array.push(levels, raised)
+            currentLevelIdx := array.size(levels) - 1
+            evRebase := true
+            events := f_append(events, "CONFIRMED_HIGHER_BASE")
+
+        firstBreak := not hasBreak and firstArmed and not violationActive and not acceptanceFailed and not na(frozenCeil) and close > frozenCeil + breakAtr * frozenAtr and decisive and pulse and clustered and oiGate and close >= protectedBase
+        if firstBreak
+            hasBreak := true
+            breakBar := bar_index
+            attemptId += 1
+            violCount := 0
+            attemptTerminal := false
+            lateReclaimCycles := 0
+            contFreezeBar := na
+            acceptedBase := frozenCeil
+            acceptedAtr := frozenAtr
+            acceptedEffectiveBar := bar_index
+            continuationCeil := high
+            continuationBar := bar_index
+            continuationFrozen := false
+            f_setStatus(array.get(levels, currentLevelIdx), LV_RETIRED, bar_index)
+            nextLevelId += 1
+            BJLevel flipped = BJLevel.new(nextLevelId, episodeId, attemptId, acceptedBase, acceptedBase + f_zoneHW(acceptedAtr), acceptedBase - f_zoneHW(acceptedAtr), acceptedAtr, frozenBar, bar_index, LV_VALID, bar_index)
+            array.push(levels, flipped)
+            currentLevelIdx := array.size(levels) - 1
+            evBreak := true
+            events := f_append(events, "CLOSED_BREAK_PROXY")
+            state := ST_BREAK
+            recoveryActive := false
+            breakCount += 1
+            mmTarget := acceptedBase + math.max(frozenCeil - protectedBase, 0.0)
+            mmBar := bar_index
+            if enablePlan
+                float entryA = acceptedBase + 0.5 * planStopAtr * acceptedAtr
+                float stopA = stopMode == "Structural" ? protectedBase - planStopAtr * acceptedAtr : acceptedBase - planStopAtr * acceptedAtr
+                float riskA = entryA - stopA
+                if riskA > syminfo.mintick
+                    nextPlanId += 1
+                    BJPlan ap = BJPlan.new(nextPlanId, episodeId, attemptId, 2, entryA, stopA, entryA + math.min(planT1R, planT2R) * riskA, entryA + math.max(planT1R, planT2R) * riskA, acceptedAtr, bar_index, acceptedBase)
+                    array.push(plans, ap)
+                    lastPlanIdx := array.size(plans) - 1
+
+        else if hasBreak and not violationActive and not acceptanceFailed and not recoveryActive and not na(fastPivLow) and not na(acceptedBase) and fastPivLow > acceptedBase + rebaseMinAtr * atr and close >= fastPivLow
+            f_retireLevel(array.get(levels, currentLevelIdx), CA)
+            acceptedBase := fastPivLow
+            acceptedAtr := atr
+            acceptedEffectiveBar := bar_index
+            nextLevelId += 1
+            BJLevel ratchet = BJLevel.new(nextLevelId, episodeId, attemptId, acceptedBase, acceptedBase + f_zoneHW(atr), acceptedBase - f_zoneHW(atr), atr, bar_index - fastPivotLen, bar_index, LV_VALID, bar_index)
+            array.push(levels, ratchet)
+            currentLevelIdx := array.size(levels) - 1
+            evRebaseAccept := true
+            events := f_append(events, "ACCEPTANCE_REBASE_P38")
+            recoveryActive := false
+            recoveryQualified := false
+            reignitionConfirmed := false
+            defenseCount := 0
+            // R8.1 FIX I-3: acceptance level identity changed -> continuation ceiling
+            // re-anchors to THIS bar (mirrors 3d). A stale frozen ceiling below the new
+            // acceptance base could fire a false SECONDARY that DOWNGRADES acceptedBase
+            // (reproduced on BEAMX 2026-10-20: 0.003042 -> 0.003038).
+            continuationCeil := high
+            continuationBar := bar_index
+            continuationFrozen := false
+            contFreezeBar := na
+
+        else if hasBreak
+            if not continuationFrozen and high > nz(continuationCeil, high)
+                continuationCeil := high
+                continuationBar := bar_index
+            if not continuationFrozen and clustered and demandClose and close >= acceptedBase and not violationActive and not acceptanceFailed and oiGate
+                continuationFrozen := true
+                contFreezeBar := bar_index
+            // R8.2 F5: BRK2 structure gates — the continuation leg must be real
+            // (minimum height in ATR, minimum age, and at least one bar after
+            // the freeze) before a secondary break can fire.
+            bool brk2Gate = true
+            if brk2MinLegAtr > 0 and not na(continuationCeil) and not na(acceptedBase) and continuationCeil - acceptedBase < brk2MinLegAtr * atr
+                brk2Gate := false
+            if brk2MinAge > 0 and (na(continuationBar) or bar_index - continuationBar < brk2MinAge)
+                brk2Gate := false
+            if brk2AfterFreeze > 0 and (na(contFreezeBar) or bar_index - contFreezeBar < brk2AfterFreeze)
+                brk2Gate := false
+            bool secondBreak = continuationFrozen and not na(continuationCeil) and continuationCeil > acceptedBase and close > continuationCeil + breakAtr * atr and decisive and pulse and clustered and oiGate and not violationActive and not acceptanceFailed and brk2Gate
+            if secondBreak
+                f_retireLevel(array.get(levels, currentLevelIdx), CA)
+                attemptId += 1
+                violCount := 0
+                attemptTerminal := false
+                lateReclaimCycles := 0
+                contFreezeBar := na
+                int brokenContinuationBar = continuationBar
+                float legHeight = math.max(nz(continuationCeil - acceptedBase, 0.0), 0.0)
+                acceptedBase := continuationCeil
+                acceptedAtr := atr
+                acceptedEffectiveBar := bar_index
+                breakBar := bar_index
+                continuationCeil := high
+                continuationBar := bar_index
+                continuationFrozen := false
+                recoveryActive := false
+                recoveryQualified := false
+                reignitionConfirmed := false
+                defenseCount := 0
+                nextLevelId += 1
+                BJLevel flipped2 = BJLevel.new(nextLevelId, episodeId, attemptId, acceptedBase, acceptedBase + f_zoneHW(acceptedAtr), acceptedBase - f_zoneHW(acceptedAtr), acceptedAtr, brokenContinuationBar, bar_index, LV_VALID, bar_index)
+                array.push(levels, flipped2)
+                currentLevelIdx := array.size(levels) - 1
+                evBreak2 := true
+                events := f_append(events, "SECONDARY_TRIGGER_PROXY")
+                mmTarget := acceptedBase + legHeight
+                state := ST_BREAK  // R8.1 FIX I-1: secondary break sets the break state (S8 is skipped this bar)
+                mmBar := bar_index
+                if enablePlan
+                    float entry2 = acceptedBase + 0.5 * planStopAtr * acceptedAtr
+                    float stop2 = stopMode == "Structural" ? protectedBase - planStopAtr * acceptedAtr : acceptedBase - planStopAtr * acceptedAtr
+                    float risk2 = entry2 - stop2
+                    if risk2 > syminfo.mintick
+                        nextPlanId += 1
+                        BJPlan p2 = BJPlan.new(nextPlanId, episodeId, attemptId, 2, entry2, stop2, entry2 + math.min(planT1R, planT2R) * risk2, entry2 + math.max(planT1R, planT2R) * risk2, acceptedAtr, bar_index, acceptedBase)
+                        array.push(plans, p2)
+                        lastPlanIdx := array.size(plans) - 1
+
+    // ── S4/S5: LONG effective base, retest, violation, reclaim, recovery ──
+    if active
+        float effectiveBase = hasBreak ? acceptedBase : protectedBase
+        float effectiveAtr = hasBreak ? acceptedAtr : protectedAtr
+        bool retained = not na(effectiveBase) and close >= effectiveBase and not violationActive
+        BJLevel currentLV = array.get(levels, currentLevelIdx)
+
+        bool levelIsNew = currentLV.effectiveBar == bar_index
+        bool zoneOverlap = low <= currentLV.upper and high >= currentLV.lower
+        if not levelIsNew
+            if zoneOverlap and not currentLV.inTestZone
+                currentLV.retestCount += 1
+                currentLV.lastTestBar := bar_index
+                currentLV.inTestZone := true
+                retestId += 1
+                events := f_append(events, "BASE_TOUCH")
+            if not zoneOverlap
+                currentLV.inTestZone := false
+            if low < currentLV.lower and close >= effectiveBase
+                currentLV.minLow := math.min(nz(currentLV.minLow, low), low)
+                // R8.2 F1: a wick must penetrate the zone boundary by wickMinAtr
+                // (in ATR) before it counts as a zone breach; shallower pokes are
+                // still recorded in minLow but raise no watch.
+                bool deepWick = wickMinAtr <= 0 or low < currentLV.lower - wickMinAtr * atr
+                if deepWick and (na(currentLV.lastWickRetestId) or currentLV.lastWickRetestId != retestId)
+                    evWickBreach := true
+                    currentLV.lastWickRetestId := retestId
+                    events := f_append(events, "WICK_BREACH_PRICE_ONLY")
+                    if not violationActive and not acceptanceFailed and (not recoveryActive or reignitionConfirmed)
+                        recoveryActive := true
+                        recoveryQualified := false
+                        reignitionConfirmed := false
+                        recoveryStartBar := bar_index
+                        firstWatchBar := bar_index
+                        reignitionId += 1
+                        defenseCount := 0
+                        evWatch := true
+                        events := f_append(events, "WICK_DEFENSE_WATCH")
+        else
+            currentLV.inTestZone := zoneOverlap
+
+        if close < effectiveBase and not violationActive and not acceptanceFailed
+            bool defenseWasActive = recoveryActive
+            violationActive := true
+            violationBar := bar_index
+            breachMinimum := low
+            closesBelow := 1
+            violCount += 1
+            f_setStatus(currentLV, LV_VIOLATION, bar_index)
+            currentLV.breachBar := bar_index
+            currentLV.minLow := low
+            currentLV.closesBelow := 1
+            evBaseLoss := true
+            events := f_append(events, "CLOSED_BASE_LOSS")
+            if defenseWasActive
+                events := f_append(events, "RECOVERY_DEFENSE_LOST")
+            recoveryActive := false
+            recoveryQualified := false
+            reignitionConfirmed := false
+            defenseCount := 0
+        else if violationActive
+            breachMinimum := math.min(nz(breachMinimum, low), low)
+            currentLV.minLow := math.min(nz(currentLV.minLow, low), low)
+            if close < effectiveBase
+                closesBelow += 1
+                currentLV.closesBelow += 1
+            if close >= effectiveBase
+                violationActive := false
+                violationBar := na
+                acceptanceFailed := false
+                f_setStatus(currentLV, LV_RECLAIM, bar_index)
+                currentLV.reclaimBar := bar_index
+                evReclaim := true
+                events := f_append(events, "RECLAIM_OBSERVED")
+                recoveryActive := true
+                recoveryQualified := false
+                reignitionConfirmed := false
+                recoveryStartBar := bar_index
+                firstWatchBar := bar_index
+                reignitionId += 1
+                defenseCount := 0
+                evWatch := true
+                events := f_append(events, "REIGNITION_WATCH")
+                // R8.2 F11 (optional): a level reclaimed for the Nth time in the
+                // same attempt is contested, not defended — lock it terminally.
+                if contestLock and not attemptTerminal and violCount >= contestMaxViol
+                    attemptTerminal := true
+                    acceptanceFailed := true
+                    recoveryActive := false
+                    recoveryQualified := false
+                    reignitionConfirmed := false
+                    f_setStatus(currentLV, LV_FAILED, bar_index)
+                    evContested := true
+                    events := f_append(events, "LEVEL_CONTESTED")
+            else if bar_index - violationBar >= reclaimBars
+                violationActive := false
+                violationBar := na
+                acceptanceFailed := true
+                f_setStatus(currentLV, LV_FAILED, bar_index)
+                evReclaimFailed := true
+                events := f_append(events, "ACCEPTANCE_FAILED_RECLAIM_WINDOW")
+                recoveryActive := false
+                recoveryQualified := false
+                // R8.2 F11 (optional): exhausted late-reclaim budget or too many
+                // violations in this attempt — the retest zone is broken for good.
+                if contestLock and not attemptTerminal and ((lateReclaimMax > 0 and lateReclaimCycles >= lateReclaimMax) or violCount >= contestMaxViol)
+                    attemptTerminal := true
+                    evContested := true
+                    events := f_append(events, "LEVEL_CONTESTED")
+
+        bool aggressiveSell = close < open and ((not na(vr) and vr >= absorbAggr) or (not na(rr) and rr >= rangeMultiple))
+        if not violationActive and not na(effectiveBase) and atr > 0 and low <= effectiveBase + statTouchAtr * atr and close >= effectiveBase and aggressiveSell and (na(lastAbsorbBar) or bar_index - lastAbsorbBar >= statCooldown)
+            lastAbsorbBar := bar_index
+            evAbsorb := true
+            events := f_append(events, "N2_ABSORB_PROXY")
+
+        deepBelowCount := close < originalBase ? deepBelowCount + 1 : 0
+        bool hardBoundary = deepBelowCount >= deepLossBars
+
+        if recoveryActive and not violationActive and not acceptanceFailed
+            if close >= effectiveBase
+                // R8.2 F7b: only decisive defense closes (margin + demand close)
+                // count toward RECOV-Q qualification.
+                bool defenseOK = not recovDemandDefense or (not na(effectiveAtr) and close >= effectiveBase + confirmReclaimAtr * effectiveAtr and demandClose)
+                if defenseOK
+                    defenseCount += 1
+                    currentLV.defenseCount += 1
+                if not recoveryQualified and defenseCount >= defendBars and close >= effectiveBase + confirmReclaimAtr * effectiveAtr
+                    recoveryQualified := true
+                    evQualified := true
+                    events := f_append(events, "RECOVERY_QUALIFIED")
+                bool freshExecution = not na(vr) and not na(rr) and vr >= reigniteVol and rr >= reigniteRange and decisive
+                if recoveryQualified and not reignitionConfirmed and freshExecution and close > nz(high[1], high) and bar_index > recoveryStartBar
+                    reignitionConfirmed := true
+                    evReignite := true
+                    events := f_append(events, "REIGNITION_CONFIRMED_PROXY")
+            if bar_index - recoveryStartBar > recoverMaxBars
+                recoveryActive := false
+                if not reignitionConfirmed
+                    recoveryQualified := false  // R8.1 FIX I-4
+                    events := f_append(events, "REIGNITION_WATCH_EXPIRED")
+
+        // ── S7: ARM / freeze / NEAR ──
+        if not hasBreak and not firstArmed and not acceptanceFailed and clustered and retained and demandClose and oiGate  // R8.1 FIX I-2: symmetric with NEAR/break guards
+            firstArmed := true
+            attemptId += 1
+            violCount := 0
+            attemptTerminal := false
+            lateReclaimCycles := 0
+            frozenCeil := formingCeil
+            frozenBar := bar_index
+            frozenAtr := atr
+            nearIssued := false
+            rearmIssued := false
+            state := ST_ARM
+            evArm := true
+            events := f_append(events, "ARMED_PROXY_CEILING_FROZEN")
+            armCount += 1
+            if enablePlan
+                float entryB = frozenCeil + breakAtr * frozenAtr
+                float stopB = stopMode == "Structural" ? protectedBase - planStopAtr * frozenAtr : frozenCeil - planStopAtr * frozenAtr
+                float riskB = entryB - stopB
+                if riskB > syminfo.mintick
+                    nextPlanId += 1
+                    BJPlan bp = BJPlan.new(nextPlanId, episodeId, attemptId, 1, entryB, stopB, entryB + math.min(planT1R, planT2R) * riskB, entryB + math.max(planT1R, planT2R) * riskB, frozenAtr, bar_index, frozenCeil)
+                    array.push(plans, bp)
+                    lastPlanIdx := array.size(plans) - 1
+
+        if firstArmed and not hasBreak and not na(frozenCeil)
+            bool zoneNow = high >= frozenCeil - nearAtr * atr and close <= frozenCeil + breakAtr * frozenAtr
+            if zoneNow and not inCeilZone
+                ceilingTouches += 1
+                inCeilZone := true
+                lastCeilTest := bar_index
+                postTouchLow := low
+            else if zoneNow and inCeilZone
+                postTouchLow := math.min(nz(postTouchLow, low), low)
+            if inCeilZone and not zoneNow and close < frozenCeil - nearAtr * atr
+                inCeilZone := false
+                float newPullback = frozenCeil - nz(postTouchLow, low)
+                shrinkingPullbacks := not na(lastPullback) and newPullback < lastPullback
+                lastPullback := newPullback
+            bool pressureOK = ceilingTouches >= 2 and (shrinkingPullbacks or ceilingTouches >= 3)
+            bool nearNow = not violationActive and not acceptanceFailed and clustered and renewed and pressureOK and close >= frozenCeil - nearAtr * atr and close <= frozenCeil and retained and oiGate
+            if nearNow and not nearIssued
+                nearIssued := true
+                evNear := true
+                events := f_append(events, "NEAR_PROXY")
+
+        // ── S8: state priority ──
+        if not hardBoundary and not firstBreak and not evBreak2
+            if acceptanceFailed
+                state := ST_RESET
+            else if violationActive
+                state := ST_REARM
+            else if recoveryActive
+                state := reignitionConfirmed ? ST_CONT : ST_RECOVERY
+            else if hasBreak
+                state := close >= acceptedBase and recentlyActive ? ST_ACCEPT : close >= acceptedBase ? ST_CONT : ST_REARM
+            else if firstArmed
+                if evNear
+                    state := ST_NEAR
+                else if close >= frozenCeil - nearAtr * atr
+                    state := ST_ARM
+                else
+                    state := ST_REARM
+                    if not rearmIssued and not violationActive
+                        rearmIssued := true
+                        evRearm := true
+                        events := f_append(events, "REARM_PROXY")
+            else
+                state := ST_FORM
+
+        // ── S9: hard episode boundary / stale expiry ──
+        bool stale = not firstArmed and not na(bornBar) and bar_index - bornBar > candidateExpiry
+        if hardBoundary or stale
+            if hardBoundary
+                evBoundary := true
+                events := f_append(events, "DEEP_EPISODE_BOUNDARY")
+                state := ST_FAIL
+                blockedUntil := bar_index + deepFailCooldown
+            else
+                events := f_append(events, "UNARMED_EXPIRED")
+                state := ST_OBS
+            if not na(currentLevelIdx)
+                f_retireLevel(array.get(levels, currentLevelIdx), acceptanceFailed ? CR : CB)
+            if hasBreak
+                f_retireBar(protectedBar, protectedBase, CB)
+                f_retireBar(continuationBar, continuationCeil, CK)
+            else if firstArmed
+                f_retireBar(frozenBar, frozenCeil, CC)
+            lastEpisodeEnd := bar_index
+            originalBase := na
+            protectedBase := na
+            protectedBar := na
+            protectedAtr := na
+            formingCeil := na
+            frozenCeil := na
+            frozenAtr := na
+            acceptedBase := na
+            acceptedAtr := na
+            acceptedEffectiveBar := na
+            continuationCeil := na
+            continuationFrozen := false
+            firstArmed := false
+            hasBreak := false
+            violationActive := false
+            acceptanceFailed := false
+            recoveryActive := false
+            recoveryQualified := false
+            reignitionConfirmed := false
+            currentLevelIdx := na
+            bornBar := na
+            birthPath := 0
+            deepBelowCount := 0
+            mmTarget := na
+            mmBar := na
+
+    // ── S10: LONG eviction — active level never evicted ──
+    if array.size(levels) > 64
+        if not na(currentLevelIdx) and currentLevelIdx > 0
+            BJLevel _evictedLevel = array.shift(levels)
+            currentLevelIdx -= 1
+        else if na(currentLevelIdx)
+            BJLevel _evictedLevel2 = array.shift(levels)
+    if array.size(plans) > 48
+        int evictIdx = -1
+        if array.size(plans) > 0
+            for pi2 = 0 to array.size(plans) - 1
+                if evictIdx == -1
+                    BJPlan pv = array.get(plans, pi2)
+                    if pv.status >= PLAN_STOP
+                        evictIdx := pi2
+        if evictIdx >= 0
+            BJPlan _evictedPlan = array.remove(plans, evictIdx)
+            if not na(lastPlanIdx)
+                lastPlanIdx := evictIdx < lastPlanIdx ? lastPlanIdx - 1 : evictIdx == lastPlanIdx ? (array.size(plans) > 0 ? array.size(plans) - 1 : na) : lastPlanIdx
+
+    // ═══ SHORT ENGINE (R8 mirror of the SRR pipeline) ═════════════════════
+    //  Every comparison mirrored: protected CEILING above, forming FLOOR
+    //  below, P38 rebases DOWNWARD, the frozen floor FLIPS into an ACCEPTANCE
+    //  CEILING on the accepted breakdown, recovery/re-ignition point DOWN.
+    //  Shares pulse/compression evidence with the long side; owns its state.
+    bool sActive = not na(sOriginalCeil) and not na(sProtectedCeil)
+    bool sMayBirth = na(sBlockedUntil) or bar_index > sBlockedUntil
+    int sStall = na(sLastEpisodeEnd) ? bar_index : bar_index - sLastEpisodeEnd
+    int sBirthKind = 0
+    if enableShort and not sActive and sMayBirth
+        if compressed and close <= priorTop and close >= priorBottom and supplyClose
+            sBirthKind := 1
+        else if impulseActive and not na(highPreImpulse) and close < highPreImpulse - 0.3 * atr
+            sBirthKind := 2
+        else if sStall >= clusterStallBars and not na(fastPivHigh) and close <= fastPivHigh and fastPivHigh - priorBottom <= clusterSpanAtr * atr and supplyClose
+            sBirthKind := 3
+    if sBirthKind != 0
+        sEpisodeId += 1
+        sAttemptId := 0
+        sRetestId := 0
+        sReignitionId := 0
+        sBirthPath := sBirthKind
+        sBornBar := bar_index
+        float sBaseWidth = nz(priorTop - priorBottom, 0.0)
+        float sCand = sBirthKind == 1 ? (not na(slowPivotHigh) and priorTop >= slowPivotHigh and slowPivotHigh >= priorTop - 0.5 * sBaseWidth ? slowPivotHigh : recent5High) : sBirthKind == 2 ? highPreImpulse : fastPivHigh
+        sOriginalCeil := sCand
+        sOriginalBar := bar_index
+        if sBirthKind == 2
+            for j = 3 to 12
+                if high[j] == highPreImpulse
+                    sOriginalBar := bar_index - j
+                    break
+        else if sBirthKind == 3
+            sOriginalBar := bar_index - fastPivotLen
+        sProtectedCeil := sCand
+        sProtectedBar := bar_index
+        sProtectedAtr := atr
+        sFormingFloor := sBirthKind == 2 ? lo5 : math.min(priorBottom, low)
+        sFormingBar := bar_index
+        sFrozenFloor := na
+        sFrozenBar := na
+        sFrozenAtr := na
+        sFirstArmed := false
+        sNearIssued := false
+        sRearmIssued := false
+        sFloorTouches := 0
+        sInFloorZone := false
+        sPostTouchHigh := na
+        sLastRally := na
+        sShrinkingRallies := false
+        sHasBreak := false
+        sBreakBar := na
+        sAcceptedCeil := na
+        sAcceptedAtr := na
+        sAcceptedEffectiveBar := na
+        sContinuationFloor := na
+        sContinuationBar := na
+        sContinuationFrozen := false
+        sViolationActive := false
+        sViolationBar := na
+        sAcceptanceFailed := false
+        sClosesAbove := 0
+        sDeepAboveCount := 0
+        sRecoveryActive := false
+        sRecoveryQualified := false
+        sReigniteConfirmed := false
+        sRecoveryStartBar := na
+        sDefenseCount := 0
+        sLastAbsorbBar := na
+        sMmTarget := na
+        sMmBar := na
+        sContFreezeBar := na
+        sViolCount := 0
+        sAttemptTerminal := false
+        sLateReclaimCycles := 0
+        sState := ST_FORM
+        nextLevelId += 1
+        BJLevel sSeed = BJLevel.new(nextLevelId, sEpisodeId, 0, sProtectedCeil, sProtectedCeil + f_zoneHW(atr), sProtectedCeil - f_zoneHW(atr), atr, sOriginalBar, bar_index, LV_VALID, bar_index)
+        array.push(sLevels, sSeed)
+        sCurrentLevelIdx := array.size(sLevels) - 1
+        sEvents := f_append(sEvents, "EPISODE_BIRTH_SHORT")
+
+    sActive := not na(sOriginalCeil) and not na(sProtectedCeil)
+
+    // ── S3S: SHORT level transitions (deterministic order) ──
+    bool sFirstBreakEv = false
+    if sActive
+        float sPreRef = sHasBreak ? sAcceptedCeil : sProtectedCeil
+        float sPreAtr = sHasBreak ? sAcceptedAtr : sProtectedAtr
+        if sAcceptanceFailed and not sAttemptTerminal and not na(sPreRef) and not na(sPreAtr) and close <= sPreRef - confirmReclaimAtr * sPreAtr
+            sAcceptanceFailed := false
+            BJLevel sv0 = array.get(sLevels, sCurrentLevelIdx)
+            f_setStatus(sv0, LV_RECLAIM, bar_index)
+            sv0.reclaimBar := bar_index
+            evSReclaim := true
+            sEvents := f_append(sEvents, "LATE_RECLAIM_SHORT")
+            sLateReclaimCycles += 1
+            sRecoveryActive := true
+            sRecoveryQualified := false
+            sReigniteConfirmed := false
+            sRecoveryStartBar := bar_index
+            sReignitionId += 1
+            sDefenseCount := 0
+            evSWatch := true
+            sEvents := f_append(sEvents, "REIGNITION_WATCH_SHORT")
+
+        if not sFirstArmed and not sHasBreak and low < nz(sFormingFloor, low)
+            sFormingFloor := low
+            sFormingBar := bar_index
+
+        if not sHasBreak and not sViolationActive and not sAcceptanceFailed and not sRecoveryActive and not na(fastPivHigh) and fastPivHigh < sProtectedCeil - rebaseMinAtr * atr and close <= fastPivHigh
+            f_retireLevel(array.get(sLevels, sCurrentLevelIdx), CSR)
+            sProtectedCeil := fastPivHigh
+            sProtectedBar := bar_index
+            sProtectedAtr := atr
+            nextLevelId += 1
+            BJLevel sRaised = BJLevel.new(nextLevelId, sEpisodeId, sAttemptId, sProtectedCeil, sProtectedCeil + f_zoneHW(atr), sProtectedCeil - f_zoneHW(atr), atr, bar_index - fastPivotLen, bar_index, LV_VALID, bar_index)
+            array.push(sLevels, sRaised)
+            sCurrentLevelIdx := array.size(sLevels) - 1
+            evSRebase := true
+            sEvents := f_append(sEvents, "CONFIRMED_LOWER_CEILING")
+
+        sFirstBreakEv := not sHasBreak and sFirstArmed and not sViolationActive and not sAcceptanceFailed and not na(sFrozenFloor) and close < sFrozenFloor - breakAtr * sFrozenAtr and decisiveDown and pulse and clustered and oiGate and close <= sProtectedCeil
+        if sFirstBreakEv
+            sHasBreak := true
+            sBreakBar := bar_index
+            sAttemptId += 1
+            sViolCount := 0
+            sAttemptTerminal := false
+            sLateReclaimCycles := 0
+            sContFreezeBar := na
+            sAcceptedCeil := sFrozenFloor
+            sAcceptedAtr := sFrozenAtr
+            sAcceptedEffectiveBar := bar_index
+            sContinuationFloor := low
+            sContinuationBar := bar_index
+            sContinuationFrozen := false
+            f_setStatus(array.get(sLevels, sCurrentLevelIdx), LV_RETIRED, bar_index)
+            nextLevelId += 1
+            BJLevel sFlipped = BJLevel.new(nextLevelId, sEpisodeId, sAttemptId, sAcceptedCeil, sAcceptedCeil + f_zoneHW(sAcceptedAtr), sAcceptedCeil - f_zoneHW(sAcceptedAtr), sAcceptedAtr, sFrozenBar, bar_index, LV_VALID, bar_index)
+            array.push(sLevels, sFlipped)
+            sCurrentLevelIdx := array.size(sLevels) - 1
+            evSBreak := true
+            sEvents := f_append(sEvents, "CLOSED_BREAKDOWN_PROXY")
+            sState := ST_BREAK
+            sRecoveryActive := false
+            sMmTarget := sAcceptedCeil - math.max(sProtectedCeil - sFrozenFloor, 0.0)
+            sMmBar := bar_index
+            if enablePlan
+                float sEntryA = sAcceptedCeil - 0.5 * planStopAtr * sAcceptedAtr
+                float sStopA = stopMode == "Structural" ? sProtectedCeil + planStopAtr * sAcceptedAtr : sAcceptedCeil + planStopAtr * sAcceptedAtr
+                float sRiskA = sStopA - sEntryA
+                if sRiskA > syminfo.mintick
+                    nextPlanId += 1
+                    BJPlan sap = BJPlan.new(nextPlanId, sEpisodeId, sAttemptId, 4, sEntryA, sStopA, sEntryA - math.min(planT1R, planT2R) * sRiskA, sEntryA - math.max(planT1R, planT2R) * sRiskA, sAcceptedAtr, bar_index, sAcceptedCeil)
+                    array.push(plans, sap)
+                    lastPlanIdx := array.size(plans) - 1
+
+        else if sHasBreak and not sViolationActive and not sAcceptanceFailed and not sRecoveryActive and not na(fastPivHigh) and not na(sAcceptedCeil) and fastPivHigh < sAcceptedCeil - rebaseMinAtr * atr and close <= fastPivHigh
+            f_retireLevel(array.get(sLevels, sCurrentLevelIdx), CSA)
+            sAcceptedCeil := fastPivHigh
+            sAcceptedAtr := atr
+            sAcceptedEffectiveBar := bar_index
+            nextLevelId += 1
+            BJLevel sRatchet = BJLevel.new(nextLevelId, sEpisodeId, sAttemptId, sAcceptedCeil, sAcceptedCeil + f_zoneHW(atr), sAcceptedCeil - f_zoneHW(atr), atr, bar_index - fastPivotLen, bar_index, LV_VALID, bar_index)
+            array.push(sLevels, sRatchet)
+            sCurrentLevelIdx := array.size(sLevels) - 1
+            evSRebaseAccept := true
+            sEvents := f_append(sEvents, "ACCEPTANCE_REBASE_SHORT_P38")
+            sRecoveryActive := false
+            sRecoveryQualified := false
+            sReigniteConfirmed := false
+            sDefenseCount := 0
+            // R8.1 FIX I-3 (short mirror): re-anchor continuation floor at the rebase.
+            sContinuationFloor := low
+            sContinuationBar := bar_index
+            sContinuationFrozen := false
+            sContFreezeBar := na
+
+        else if sHasBreak
+            if not sContinuationFrozen and low < nz(sContinuationFloor, low)
+                sContinuationFloor := low
+                sContinuationBar := bar_index
+            if not sContinuationFrozen and clustered and supplyClose and close <= sAcceptedCeil and not sViolationActive and not sAcceptanceFailed and oiGate
+                sContinuationFrozen := true
+                sContFreezeBar := bar_index
+            // R8.2 F5 (short mirror): BRK2 structure gates.
+            bool sBrk2Gate = true
+            if brk2MinLegAtr > 0 and not na(sContinuationFloor) and not na(sAcceptedCeil) and sAcceptedCeil - sContinuationFloor < brk2MinLegAtr * atr
+                sBrk2Gate := false
+            if brk2MinAge > 0 and (na(sContinuationBar) or bar_index - sContinuationBar < brk2MinAge)
+                sBrk2Gate := false
+            if brk2AfterFreeze > 0 and (na(sContFreezeBar) or bar_index - sContFreezeBar < brk2AfterFreeze)
+                sBrk2Gate := false
+            bool sSecondBreak = sContinuationFrozen and not na(sContinuationFloor) and sContinuationFloor < sAcceptedCeil and close < sContinuationFloor - breakAtr * atr and decisiveDown and pulse and clustered and oiGate and not sViolationActive and not sAcceptanceFailed and sBrk2Gate
+            if sSecondBreak
+                f_retireLevel(array.get(sLevels, sCurrentLevelIdx), CSA)
+                sAttemptId += 1
+                sViolCount := 0
+                sAttemptTerminal := false
+                sLateReclaimCycles := 0
+                sContFreezeBar := na
+                int sBrokenContinuationBar = sContinuationBar
+                float sLegHeight = math.max(nz(sAcceptedCeil - sContinuationFloor, 0.0), 0.0)
+                sAcceptedCeil := sContinuationFloor
+                sAcceptedAtr := atr
+                sAcceptedEffectiveBar := bar_index
+                sBreakBar := bar_index
+                sContinuationFloor := low
+                sContinuationBar := bar_index
+                sContinuationFrozen := false
+                sRecoveryActive := false
+                sRecoveryQualified := false
+                sReigniteConfirmed := false
+                sDefenseCount := 0
+                nextLevelId += 1
+                BJLevel sFlipped2 = BJLevel.new(nextLevelId, sEpisodeId, sAttemptId, sAcceptedCeil, sAcceptedCeil + f_zoneHW(sAcceptedAtr), sAcceptedCeil - f_zoneHW(sAcceptedAtr), sAcceptedAtr, sBrokenContinuationBar, bar_index, LV_VALID, bar_index)
+                array.push(sLevels, sFlipped2)
+                sCurrentLevelIdx := array.size(sLevels) - 1
+                evSBreak2 := true
+                sEvents := f_append(sEvents, "SECONDARY_BREAKDOWN_PROXY")
+                sMmTarget := sAcceptedCeil - sLegHeight
+                sState := ST_BREAK  // R8.1 FIX I-1 (short mirror)
+                sMmBar := bar_index
+                if enablePlan
+                    float sEntry2 = sAcceptedCeil - 0.5 * planStopAtr * sAcceptedAtr
+                    float sStop2 = stopMode == "Structural" ? sProtectedCeil + planStopAtr * sAcceptedAtr : sAcceptedCeil + planStopAtr * sAcceptedAtr
+                    float sRisk2 = sStop2 - sEntry2
+                    if sRisk2 > syminfo.mintick
+                        nextPlanId += 1
+                        BJPlan sp2 = BJPlan.new(nextPlanId, sEpisodeId, sAttemptId, 4, sEntry2, sStop2, sEntry2 - math.min(planT1R, planT2R) * sRisk2, sEntry2 - math.max(planT1R, planT2R) * sRisk2, sAcceptedAtr, bar_index, sAcceptedCeil)
+                        array.push(plans, sp2)
+                        lastPlanIdx := array.size(plans) - 1
+
+    // ── S4S/S5S: SHORT effective ceiling, retest, violation, recovery ──
+    if sActive
+        float sEffCeil = sHasBreak ? sAcceptedCeil : sProtectedCeil
+        float sEffAtr = sHasBreak ? sAcceptedAtr : sProtectedAtr
+        bool sRetained = not na(sEffCeil) and close <= sEffCeil and not sViolationActive
+        BJLevel sCurrentLV = array.get(sLevels, sCurrentLevelIdx)
+
+        bool sLevelIsNew = sCurrentLV.effectiveBar == bar_index
+        bool sZoneOverlap = low <= sCurrentLV.upper and high >= sCurrentLV.lower
+        if not sLevelIsNew
+            if sZoneOverlap and not sCurrentLV.inTestZone
+                sCurrentLV.retestCount += 1
+                sCurrentLV.lastTestBar := bar_index
+                sCurrentLV.inTestZone := true
+                sRetestId += 1
+                sEvents := f_append(sEvents, "CEILING_TOUCH")
+            if not sZoneOverlap
+                sCurrentLV.inTestZone := false
+            if high > sCurrentLV.upper and close <= sEffCeil
+                sCurrentLV.minLow := math.max(nz(sCurrentLV.minLow, high), high)  // R8.1 FIX: adverse excursion is UP for short levels
+                // R8.2 F1 (short mirror): wick depth gate for the zone breach.
+                bool sDeepWick = wickMinAtr <= 0 or high > sCurrentLV.upper + wickMinAtr * atr
+                if sDeepWick and (na(sCurrentLV.lastWickRetestId) or sCurrentLV.lastWickRetestId != sRetestId)
+                    evSWickBreach := true
+                    sCurrentLV.lastWickRetestId := sRetestId
+                    sEvents := f_append(sEvents, "WICK_BREACH_UP_ONLY")
+                    if not sViolationActive and not sAcceptanceFailed and (not sRecoveryActive or sReigniteConfirmed)
+                        sRecoveryActive := true
+                        sRecoveryQualified := false
+                        sReigniteConfirmed := false
+                        sRecoveryStartBar := bar_index
+                        sReignitionId += 1
+                        sDefenseCount := 0
+                        evSWatch := true
+                        sEvents := f_append(sEvents, "WICK_DEFENSE_WATCH_SHORT")
+        else
+            sCurrentLV.inTestZone := sZoneOverlap
+
+        if close > sEffCeil and not sViolationActive and not sAcceptanceFailed
+            bool sDefenseWas = sRecoveryActive
+            sViolationActive := true
+            sViolationBar := bar_index
+            sClosesAbove := 1
+            sViolCount += 1
+            f_setStatus(sCurrentLV, LV_VIOLATION, bar_index)
+            sCurrentLV.breachBar := bar_index
+            sCurrentLV.minLow := high
+            sCurrentLV.closesBelow := 1
+            evSCeilLoss := true
+            sEvents := f_append(sEvents, "CLOSED_CEILING_LOSS")
+            if sDefenseWas
+                sEvents := f_append(sEvents, "RECOVERY_DEFENSE_LOST_SHORT")
+            sRecoveryActive := false
+            sRecoveryQualified := false
+            sReigniteConfirmed := false
+            sDefenseCount := 0
+        else if sViolationActive
+            sCurrentLV.minLow := math.max(nz(sCurrentLV.minLow, high), high)
+            if close > sEffCeil
+                sClosesAbove += 1
+                sCurrentLV.closesBelow += 1  // closes ABOVE for short levels (long-named field)
+            if close <= sEffCeil
+                sViolationActive := false
+                sViolationBar := na
+                sAcceptanceFailed := false
+                f_setStatus(sCurrentLV, LV_RECLAIM, bar_index)
+                sCurrentLV.reclaimBar := bar_index
+                evSReclaim := true
+                sEvents := f_append(sEvents, "RECLAIM_SHORT")
+                sRecoveryActive := true
+                sRecoveryQualified := false
+                sReigniteConfirmed := false
+                sRecoveryStartBar := bar_index
+                sReignitionId += 1
+                sDefenseCount := 0
+                evSWatch := true
+                sEvents := f_append(sEvents, "REIGNITION_WATCH_SHORT")
+                // R8.2 F11 (short mirror): contested-level lock.
+                if contestLock and not sAttemptTerminal and sViolCount >= contestMaxViol
+                    sAttemptTerminal := true
+                    sAcceptanceFailed := true
+                    sRecoveryActive := false
+                    sRecoveryQualified := false
+                    sReigniteConfirmed := false
+                    f_setStatus(sCurrentLV, LV_FAILED, bar_index)
+                    evSContested := true
+                    sEvents := f_append(sEvents, "LEVEL_CONTESTED_SHORT")
+            else if bar_index - sViolationBar >= reclaimBars
+                sViolationActive := false
+                sViolationBar := na
+                sAcceptanceFailed := true
+                f_setStatus(sCurrentLV, LV_FAILED, bar_index)
+                evSReclaimFailed := true
+                sEvents := f_append(sEvents, "ACCEPTANCE_FAILED_SHORT")
+                sRecoveryActive := false
+                sRecoveryQualified := false
+                // R8.2 F11 (short mirror): exhausted late-reclaim budget.
+                if contestLock and not sAttemptTerminal and ((lateReclaimMax > 0 and sLateReclaimCycles >= lateReclaimMax) or sViolCount >= contestMaxViol)
+                    sAttemptTerminal := true
+                    evSContested := true
+                    sEvents := f_append(sEvents, "LEVEL_CONTESTED_SHORT")
+
+        bool aggressiveBuy = close > open and ((not na(vr) and vr >= absorbAggr) or (not na(rr) and rr >= rangeMultiple))
+        if not sViolationActive and not na(sEffCeil) and atr > 0 and high >= sEffCeil - statTouchAtr * atr and close <= sEffCeil and aggressiveBuy and (na(sLastAbsorbBar) or bar_index - sLastAbsorbBar >= statCooldown)
+            sLastAbsorbBar := bar_index
+            evSAbsorb := true
+            sEvents := f_append(sEvents, "N2_BUY_ABSORB_PROXY")
+
+        sDeepAboveCount := close > sOriginalCeil ? sDeepAboveCount + 1 : 0
+        bool sHardBoundary = sDeepAboveCount >= deepLossBars
+
+        if sRecoveryActive and not sViolationActive and not sAcceptanceFailed
+            if close <= sEffCeil
+                // R8.2 F7b (short mirror): decisive defense closes only.
+                bool sDefenseOK = not recovDemandDefense or (not na(sEffAtr) and close <= sEffCeil - confirmReclaimAtr * sEffAtr and supplyClose)
+                if sDefenseOK
+                    sDefenseCount += 1
+                    sCurrentLV.defenseCount += 1
+                if not sRecoveryQualified and sDefenseCount >= defendBars and close <= sEffCeil - confirmReclaimAtr * sEffAtr
+                    sRecoveryQualified := true
+                    evSQualified := true
+                    sEvents := f_append(sEvents, "RECOVERY_QUALIFIED_SHORT")
+                bool sFreshExec = not na(vr) and not na(rr) and vr >= reigniteVol and rr >= reigniteRange and decisiveDown
+                if sRecoveryQualified and not sReigniteConfirmed and sFreshExec and close < nz(low[1], low) and bar_index > sRecoveryStartBar
+                    sReigniteConfirmed := true
+                    evSReignite := true
+                    sEvents := f_append(sEvents, "REIGNITION_CONFIRMED_SHORT_PROXY")
+            if bar_index - sRecoveryStartBar > recoverMaxBars
+                sRecoveryActive := false
+                if not sReigniteConfirmed
+                    sRecoveryQualified := false  // R8.1 FIX I-4 (short mirror)
+                    sEvents := f_append(sEvents, "REIGNITION_WATCH_EXPIRED_SHORT")
+
+        // ── S7S: ARM / freeze / NEAR (short) ──
+        if not sHasBreak and not sFirstArmed and not sAcceptanceFailed and clustered and sRetained and supplyClose and oiGate  // R8.1 FIX I-2 (short mirror)
+            sFirstArmed := true
+            sAttemptId += 1
+            sViolCount := 0
+            sAttemptTerminal := false
+            sLateReclaimCycles := 0
+            sFrozenFloor := sFormingFloor
+            sFrozenBar := bar_index
+            sFrozenAtr := atr
+            sNearIssued := false
+            sRearmIssued := false
+            sState := ST_ARM
+            evSArm := true
+            sEvents := f_append(sEvents, "ARMED_PROXY_FLOOR_FROZEN")
+            if enablePlan
+                float sEntryB = sFrozenFloor - breakAtr * sFrozenAtr
+                float sStopB = stopMode == "Structural" ? sProtectedCeil + planStopAtr * sFrozenAtr : sFrozenFloor + planStopAtr * sFrozenAtr
+                float sRiskB = sStopB - sEntryB
+                if sRiskB > syminfo.mintick
+                    nextPlanId += 1
+                    BJPlan sbp = BJPlan.new(nextPlanId, sEpisodeId, sAttemptId, 3, sEntryB, sStopB, sEntryB - math.min(planT1R, planT2R) * sRiskB, sEntryB - math.max(planT1R, planT2R) * sRiskB, sFrozenAtr, bar_index, sFrozenFloor)
+                    array.push(plans, sbp)
+                    lastPlanIdx := array.size(plans) - 1
+
+        if sFirstArmed and not sHasBreak and not na(sFrozenFloor)
+            bool sZoneNow = low <= sFrozenFloor + nearAtr * atr and close >= sFrozenFloor - breakAtr * sFrozenAtr
+            if sZoneNow and not sInFloorZone
+                sFloorTouches += 1
+                sInFloorZone := true
+                sPostTouchHigh := high
+            else if sZoneNow and sInFloorZone
+                sPostTouchHigh := math.max(nz(sPostTouchHigh, high), high)
+            if sInFloorZone and not sZoneNow and close > sFrozenFloor + nearAtr * atr
+                sInFloorZone := false
+                float sNewRally = nz(sPostTouchHigh, high) - sFrozenFloor
+                sShrinkingRallies := not na(sLastRally) and sNewRally < sLastRally
+                sLastRally := sNewRally
+            bool sPressureOK = sFloorTouches >= 2 and (sShrinkingRallies or sFloorTouches >= 3)
+            bool sNearNow = not sViolationActive and not sAcceptanceFailed and clustered and renewed and sPressureOK and close <= sFrozenFloor + nearAtr * atr and close >= sFrozenFloor and sRetained and oiGate
+            if sNearNow and not sNearIssued
+                sNearIssued := true
+                evSNear := true
+                sEvents := f_append(sEvents, "NEAR_PROXY_SHORT")
+
+        // ── S8S: state priority (short) ──
+        if not sHardBoundary and not sFirstBreakEv and not evSBreak2
+            if sAcceptanceFailed
+                sState := ST_RESET
+            else if sViolationActive
+                sState := ST_REARM
+            else if sRecoveryActive
+                sState := sReigniteConfirmed ? ST_CONT : ST_RECOVERY
+            else if sHasBreak
+                sState := close <= sAcceptedCeil and recentlyActive ? ST_ACCEPT : close <= sAcceptedCeil ? ST_CONT : ST_REARM
+            else if sFirstArmed
+                if evSNear
+                    sState := ST_NEAR
+                else if close <= sFrozenFloor + nearAtr * atr
+                    sState := ST_ARM
+                else
+                    sState := ST_REARM
+                    if not sRearmIssued and not sViolationActive
+                        sRearmIssued := true
+                        evSRearm := true
+                        sEvents := f_append(sEvents, "REARM_SHORT")
+            else
+                sState := ST_FORM
+
+        // ── S9S: hard boundary / stale expiry (short) ──
+        bool sStale = not sFirstArmed and not na(sBornBar) and bar_index - sBornBar > candidateExpiry
+        if sHardBoundary or sStale
+            if sHardBoundary
+                evSBoundary := true
+                sEvents := f_append(sEvents, "DEEP_EPISODE_BOUNDARY_SHORT")
+                sState := ST_FAIL
+                sBlockedUntil := bar_index + deepFailCooldown
+            else
+                sEvents := f_append(sEvents, "UNARMED_EXPIRED_SHORT")
+                sState := ST_OBS
+            if not na(sCurrentLevelIdx)
+                f_retireLevel(array.get(sLevels, sCurrentLevelIdx), sAcceptanceFailed ? CR : CSR)
+            if sHasBreak
+                f_retireBar(sProtectedBar, sProtectedCeil, CSR)
+                f_retireBar(sContinuationBar, sContinuationFloor, CSC)
+            else if sFirstArmed
+                f_retireBar(sFrozenBar, sFrozenFloor, CSV)
+            sLastEpisodeEnd := bar_index
+            sOriginalCeil := na
+            sProtectedCeil := na
+            sProtectedBar := na
+            sProtectedAtr := na
+            sFormingFloor := na
+            sFrozenFloor := na
+            sFrozenAtr := na
+            sAcceptedCeil := na
+            sAcceptedAtr := na
+            sAcceptedEffectiveBar := na
+            sContinuationFloor := na
+            sContinuationBar := na  // R8.1 FIX: parity with LONG S9 wipe
+            sContinuationFrozen := false
+            sFirstArmed := false
+            sHasBreak := false
+            sViolationActive := false
+            sAcceptanceFailed := false
+            sRecoveryActive := false
+            sRecoveryQualified := false
+            sReigniteConfirmed := false
+            sCurrentLevelIdx := na
+            sBornBar := na
+            sBirthPath := 0
+            sDeepAboveCount := 0
+            sMmTarget := na
+            sMmBar := na
+
+    // ── S10S: SHORT eviction ──
+    if array.size(sLevels) > 64
+        if not na(sCurrentLevelIdx) and sCurrentLevelIdx > 0
+            BJLevel _evSLevel = array.shift(sLevels)
+            sCurrentLevelIdx -= 1
+        else if na(sCurrentLevelIdx)
+            BJLevel _evSLevel2 = array.shift(sLevels)
+
+    // ── R8.3: derivatives events (context layer; never mutates engine state).
+    // LIQ_CASCADE fires when this bar's liquidation volume exceeds
+    // liqSpikeMult x the median of non-zero liquidation bars (last 96 bars),
+    // with its own cooldown. Side: +1 shorts squeezed (LQBUY dominant — upside
+    // squeeze fuel), -1 longs flushed (LQSELL dominant — downside flush). ──
+    bool liqSpikeNow = enableDeriv and derivLiq and lqSeen and not na(liqTotal) and not na(liqMedNZ) and liqMedNZ > 0 and liqTotal >= liqSpikeMult * liqMedNZ
+    if liqSpikeNow and (na(liqLastEvtBar) or bar_index - liqLastEvtBar >= liqCooldown)
+        evLiqCascade := true
+        liqCascadeSide := nz(lqBuyV) >= nz(lqSellV) ? 1 : -1
+        liqLastEvtBar := bar_index
+        derivEvents := liqCascadeSide == 1 ? "LIQ_CASCADE:SHORT_SQUEEZE" : "LIQ_CASCADE:LONG_FLUSH"
+    // N1 quiet-crowding support: long-heavy accounts INSIDE a quiet basing
+    // episode (Canonical N1 — supportive evidence only, never a trigger).
+    n1Crowd := enableDeriv and derivLSR and lsrState == "LONG_HEAVY" and (state == ST_FORM or state == ST_ARM) and not na(vr) and vr < 1.0
+    // N2 squeeze-fuel support: shorts being liquidated while the SHORT face is
+    // in violation/recovery (sell pressure failing its structural effect).
+    n2SqueezeFuel := enableDeriv and derivLiq and evLiqCascade and liqCascadeSide == 1 and (sViolationActive or sRecoveryActive)
+
+    // ── Event labels (both engines). R8.2: RETEST BROKEN inserted after the
+    // deep boundary in priority; oscillating classes pass through the label
+    // governor (cooldown + per-episode cap). Suppressed = no label this bar,
+    // engine events and JSON remain complete. ──
+    if events != "" or sEvents != ""
+        string bothEvents = events != "" and sEvents != "" ? events + " || " + sEvents : events != "" ? events : sEvents
+        lastEvent := bothEvents
+        lastEventBar := bar_index
+        if evBoundary
+            f_eventLabel("DEEP FAIL", true, CR, false, episodeId)
+        else if evContested
+            f_eventLabel("RETEST BROKEN", true, CR, false, episodeId)
+        else if evBreak
+            f_eventLabel("BREAK·P", false, CC, false, episodeId)
+        else if evBreak2
+            f_eventLabel("BRK2·P", false, CK, false, episodeId)
+        else if evReignite
+            f_eventLabel("REIGNITION·P", false, CA, true, episodeId)
+        else if evQualified
+            f_eventLabel("RECOV·Q", false, CA, true, episodeId)
+        else if evWatch
+            f_eventLabel("WATCH·P", false, CK, true, episodeId)
+        else if evArm
+            f_eventLabel("ARM·P", false, CC, false, episodeId)
+        else if evNear
+            f_eventLabel("NEAR·P", false, CC, false, episodeId)
+        else if evReclaim
+            f_eventLabel("RECLAIM·P", false, CB, false, episodeId)
+        else if evReclaimFailed
+            f_eventLabel("RECLAIM FAIL", true, CR, true, episodeId)
+        else if evBaseLoss
+            f_eventLabel("BASE LOSS", true, CR, true, episodeId)
+        if evSBoundary
+            f_eventLabel("S·DEEP FAIL", false, CR, false, sEpisodeId)
+        else if evSContested
+            f_eventLabel("S·RETEST BROKEN", false, CR, false, sEpisodeId)
+        else if evSBreak
+            f_eventLabel("S·BRK·P", true, CSV, false, sEpisodeId)
+        else if evSBreak2
+            f_eventLabel("S·BRK2·P", true, CSC, false, sEpisodeId)
+        else if evSReignite
+            f_eventLabel("S·REIGN·P", true, CSA, true, sEpisodeId)
+        else if evSQualified
+            f_eventLabel("S·RECOV·Q", true, CSA, true, sEpisodeId)
+        else if evSWatch
+            f_eventLabel("S·WATCH·P", true, CK, true, sEpisodeId)
+        else if evSArm
+            f_eventLabel("S·ARM·P", true, CSV, false, sEpisodeId)
+        else if evSNear
+            f_eventLabel("S·NEAR·P", true, CSV, false, sEpisodeId)
+        else if evSReclaim
+            f_eventLabel("S·RECLAIM", true, CSR, false, sEpisodeId)
+        else if evSReclaimFailed
+            f_eventLabel("S·RECLAIM FAIL", false, CR, true, sEpisodeId)
+        else if evSCeilLoss
+            f_eventLabel("S·CEIL LOSS", false, CR, true, sEpisodeId)
+
+    // R8.3: liquidation cascade label (context layer, own cooldown — not run
+    // through the oscillation governor because it is market-wide information,
+    // not an engine state transition).
+    if evLiqCascade
+        f_eventLabel(liqCascadeSide == 1 ? "LQ·SQUEEZE" : "LQ·FLUSH", liqCascadeSide == 1, liqCascadeSide == 1 ? CA : CR, false, episodeId)
+
+    // ── Unified JSON alert (one call feeds the whole bot) ──
+    if enableAlerts and (events != "" or sEvents != "" or derivEvents != "")
+        string sideTag = events != "" and sEvents != "" ? "BOTH" : events != "" ? "LONG" : "SHORT"
+        int curLevelId = not na(currentLevelIdx) and currentLevelIdx < array.size(levels) ? array.get(levels, currentLevelIdx).id : -1
+        string planInfo = "null"
+        if not na(lastPlanIdx) and lastPlanIdx < array.size(plans)
+            BJPlan cp0 = array.get(plans, lastPlanIdx)
+            planInfo := "{\"id\":" + str.tostring(cp0.id) + ",\"kind\":" + str.tostring(cp0.kind) + ",\"status\":\"" + f_planState(cp0.status) + "\"}"
+        string json = '{"bot":"BJ_R8","schema":"BJ_R8_DEV_3","side":"' + sideTag + '","symbol":"' + chartSymbol + '","tf":"' + timeframe.period + '","ts":' + str.tostring(time)
+        json := json + ',"ev_long":"' + events + '","ev_short":"' + sEvents + '","state_long":"' + f_state(state) + '","state_short":"' + f_state(sState) + '"'
+        json := json + ',"close":' + f_jsonnum(close) + ',"protected":' + f_jsonnum(protectedBase) + ',"acceptance":' + f_jsonnum(acceptedBase) + ',"ceiling":' + f_jsonnum(hasBreak ? continuationCeil : frozenCeil)
+        json := json + ',"s_protected":' + f_jsonnum(sProtectedCeil) + ',"s_acceptance":' + f_jsonnum(sAcceptedCeil) + ',"s_floor":' + f_jsonnum(sHasBreak ? sContinuationFloor : sFrozenFloor)
+        json := json + ',"mm":' + f_jsonnum(mmTarget) + ',"s_mm":' + f_jsonnum(sMmTarget) + ',"episode":' + str.tostring(episodeId) + ',"attempt":' + str.tostring(attemptId) + ',"level_id":' + str.tostring(curLevelId)
+        json := json + ',"lock_l":' + (attemptTerminal ? "true" : "false") + ',"viol_l":' + str.tostring(violCount) + ',"lock_s":' + (sAttemptTerminal ? "true" : "false") + ',"viol_s":' + str.tostring(sViolCount)
+        json := json + ',"plan":' + planInfo + ',"plan_events":[' + planEvents + '],"bar_close_ts":' + (na(time_close) ? "null" : str.tostring(time_close)) + ',"oi_quality":"' + oiState + '"'
+        json := json + ',"ev_deriv":"' + derivEvents + '","oi_agg_n":' + str.tostring(aggN) + ',"oi_agg_chg_pct":' + f_jsonnum(na(aggOIchg) ? na : aggOIchg * 100.0) + ',"fr_pct":' + f_jsonnum(frPct) + ',"fr_apr_pct":' + f_jsonnum(frAprPct) + ',"fr_state":"' + frState + '","lsr":' + f_jsonnum(lsr) + ',"lsr_pct":' + f_jsonnum(lsrPctRank) + ',"lsr_state":"' + lsrState + '","liq_buy_6h":' + f_jsonnum(liqBuy6h) + ',"liq_sell_6h":' + f_jsonnum(liqSell6h) + ',"liq_6h_usd_est":' + f_jsonnum(liq6hUsd) + ',"liq_med_nz":' + f_jsonnum(liqMedNZ) + ',"premium_pct":' + f_jsonnum(premPct) + ',"n1_crowd":' + (n1Crowd ? "true" : "false") + ',"n2_sqz_fuel":' + (n2SqueezeFuel ? "true" : "false") + ',"cvd_sim_slope":' + str.tostring(cvdSlope) + ',"deriv_feeds":' + str.tostring(derivFeeds) + ',"proxy":true}'
+        alert(json, alert.freq_once_per_bar_close)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 07  Chart rendering. Bounded prior segment + extendable current/retired tail.
+// Prior status transitions are summarized in gray; this is not a full status history.
+// ═══════════════════════════════════════════════════════════════════════════
+// Selection is a display filter, using the last committed price intrabar.
+float displayPrice = barstate.isconfirmed ? close : close[1]
+float displayAtr = barstate.isconfirmed ? atr : atr[1]
+float displayBaseL = hasBreak ? acceptedBase : protectedBase
+float displayBaseS = sHasBreak ? sAcceptedCeil : sProtectedCeil
+bool eligibleL = not na(displayBaseL) and not acceptanceFailed and not violationActive and displayPrice >= displayBaseL
+bool eligibleS = enableShort and not na(displayBaseS) and not sAcceptanceFailed and not sViolationActive and displayPrice <= displayBaseS
+float distanceL = eligibleL and displayAtr > 0 ? math.abs(displayPrice - displayBaseL) / displayAtr : na
+float distanceS = eligibleS and displayAtr > 0 ? math.abs(displayPrice - displayBaseS) / displayAtr : na
+bool visibleL = not na(distanceL) and distanceL <= visibleAtr
+bool visibleS = not na(distanceS) and distanceS <= visibleAtr
+bool selectL = displaySide == "LONG" ? visibleL : displaySide == "SHORT" ? false : visibleL and (not visibleS or distanceL <= distanceS)
+bool selectS = displaySide == "SHORT" ? visibleS : displaySide == "LONG" ? false : visibleS and not selectL
+
+if barstate.islast
+    if array.size(live) > 0
+        for i = 0 to array.size(live) - 1
+            line.delete(array.get(live, i))
+        array.clear(live)
+    if array.size(zones) > 0
+        for i = 0 to array.size(zones) - 1
+            box.delete(array.get(zones, i))
+        array.clear(zones)
+    if array.size(tags) > 0
+        for i = 0 to array.size(tags) - 1
+            label.delete(array.get(tags, i))
+        array.clear(tags)
+    if not compactView and showRetired and array.size(retired) > 0
+        for i = 0 to array.size(retired) - 1
+            if array.get(retiredExtend, i)
+                line.set_x2(array.get(retired, i), bar_index + 3)
+
+    // Mobile: one nearby valid effective level and, if armed, its frozen gate.
+    if compactView and showCanonical
+        if selectL
+            f_drawLine(bar_index, displayBaseL, CB, 2, false)
+            f_tag(displayBaseL, "L قبول/قاعدة " + f_value(displayBaseL), CB)
+            float gateL = firstArmed and not hasBreak ? frozenCeil + breakAtr * frozenAtr : na
+            if not na(gateL) and math.abs(gateL - displayPrice) <= visibleAtr * displayAtr
+                f_drawLine(bar_index, gateL, CC, 1, true)
+                f_tag(gateL, "L عتبة إغلاق " + f_value(gateL), CC)
+        if selectS
+            f_drawLine(bar_index, displayBaseS, CSR, 2, false)
+            f_tag(displayBaseS, "S قبول/سقف " + f_value(displayBaseS), CSR)
+            float gateS = sFirstArmed and not sHasBreak ? sFrozenFloor - breakAtr * sFrozenAtr : na
+            if not na(gateS) and math.abs(gateS - displayPrice) <= visibleAtr * displayAtr
+                f_drawLine(bar_index, gateS, CSV, 1, true)
+                f_tag(gateS, "S عتبة إغلاق " + f_value(gateS), CSV)
+
+    // ── LONG canonical lines (Arabic tags, R7 heritage) ──
+    if not compactView and showCanonical and not na(protectedBase)
+        f_drawLine(protectedBar, protectedBase, CB, 2, violationActive and not hasBreak)
+        f_tag(protectedBase, "قاعدة محمية " + f_value(protectedBase) + (violationActive ? " | استعادة معلقة" : ""), CB)
+        if not na(originalBase) and not na(atr) and math.abs(originalBase - protectedBase) > 0.05 * atr
+            f_drawLine(originalBar, originalBase, color.new(CB, 65), 1, true)
+            f_tag(originalBase, "مرساة القاعدة الأصلية " + f_value(originalBase), color.new(CB, 65))
+        if not hasBreak
+            if firstArmed and not na(frozenCeil)
+                f_drawLine(frozenBar, frozenCeil, CC, 2, false)
+                f_tag(frozenCeil, "سقف مجمد " + f_value(frozenCeil) + " | لمسات " + str.tostring(ceilingTouches) + (shrinkingPullbacks ? " | ارتدادات أصغر" : ""), CC)
+            else if showForming and not na(formingCeil)
+                f_drawLine(formingBar, formingCeil, color.new(CG, 30), 1, true)
+                f_tag(formingCeil, "سقف متشكل " + f_value(formingCeil), CG)
+        else
+            if not na(acceptedBase)
+                if not na(currentLevelIdx) and currentLevelIdx >= 0 and currentLevelIdx < array.size(levels)
+                    BJLevel lvA = array.get(levels, currentLevelIdx)
+                    int segA = math.max(nz(lvA.statusBar, acceptedEffectiveBar), acceptedEffectiveBar)
+                    if segA > acceptedEffectiveBar
+                        f_drawSegment(acceptedEffectiveBar, segA, acceptedBase, color.new(CG, 25), 1, true)
+                    color cAc = acceptanceFailed ? CR : violationActive ? CK : recoveryActive ? CA : CA
+                    f_drawLine(segA, acceptedBase, cAc, 2, violationActive or acceptanceFailed)
+                    f_confirmMarker(acceptedEffectiveBar, acceptedBase, CA)
+                    f_tag(acceptedBase, (acceptanceFailed ? "قبول فاشل " : recoveryActive ? "استعادة " : "قاعدة قبول ") + f_value(acceptedBase) + " #" + str.tostring(lvA.id), cAc)
+                if not na(continuationCeil) and (showForming or continuationFrozen)
+                    f_drawLine(continuationBar, continuationCeil, continuationFrozen ? CK : color.new(CK, 55), 1, true)
+                    f_tag(continuationCeil, "سقف استمرار " + f_value(continuationCeil) + (continuationFrozen ? " (مجمد)" : ""), CK)
+        if showZones and not na(currentLevelIdx) and currentLevelIdx >= 0 and currentLevelIdx < array.size(levels)
+            BJLevel lv = array.get(levels, currentLevelIdx)
+            color zc = lv.status == LV_FAILED ? CR : lv.status == LV_VIOLATION ? CK : CB
+            box z = box.new(lv.effectiveBar, lv.upper, bar_index + 3, lv.lower, border_color = color.new(zc, 60), bgcolor = color.new(zc, 90))
+            array.push(zones, z)
+            f_tag(lv.lower, "منطقة اختبار #" + str.tostring(lv.id) + " " + f_levelStatus(lv.status), zc)
+            f_confirmMarker(lv.effectiveBar, lv.price, zc)
+
+    // ── SHORT canonical lines (R8) ──
+    if not compactView and showCanonical and enableShort and not na(sProtectedCeil)
+        f_drawLine(sProtectedBar, sProtectedCeil, CSR, 2, sViolationActive and not sHasBreak)
+        f_tag(sProtectedCeil, "سقف محمي SHORT " + f_value(sProtectedCeil) + (sViolationActive ? " | استعادة معلقة" : ""), CSR)
+        if not na(sOriginalCeil) and not na(atr) and math.abs(sOriginalCeil - sProtectedCeil) > 0.05 * atr
+            f_drawLine(sOriginalBar, sOriginalCeil, color.new(CSR, 65), 1, true)
+        if not sHasBreak
+            if sFirstArmed and not na(sFrozenFloor)
+                f_drawLine(sFrozenBar, sFrozenFloor, CSV, 2, false)
+                f_tag(sFrozenFloor, "أرضية مجمدة " + f_value(sFrozenFloor) + " | لمسات " + str.tostring(sFloorTouches) + (sShrinkingRallies ? " | صواعد أصغر" : ""), CSV)
+            else if showForming and not na(sFormingFloor)
+                f_drawLine(sFormingBar, sFormingFloor, color.new(CSC, 30), 1, true)
+                f_tag(sFormingFloor, "أرضية متشكلة " + f_value(sFormingFloor), CSC)
+        else
+            if not na(sAcceptedCeil)
+                color cAcS = sAcceptanceFailed ? CR : sViolationActive ? CK : CSA
+                int segS = sAcceptedEffectiveBar
+                if not na(sCurrentLevelIdx) and sCurrentLevelIdx >= 0 and sCurrentLevelIdx < array.size(sLevels)
+                    BJLevel lvS = array.get(sLevels, sCurrentLevelIdx)
+                    segS := math.max(nz(lvS.statusBar, sAcceptedEffectiveBar), sAcceptedEffectiveBar)
+                f_drawSegment(sAcceptedEffectiveBar, segS, sAcceptedCeil, color.new(CG, 25), 1, true)
+                f_drawLine(segS, sAcceptedCeil, cAcS, 2, sViolationActive or sAcceptanceFailed)
+                f_confirmMarker(sAcceptedEffectiveBar, sAcceptedCeil, CSA)
+                f_tag(sAcceptedCeil, (sAcceptanceFailed ? "قبول فاشل " : sRecoveryActive ? "استعادة " : "سقف قبول ") + f_value(sAcceptedCeil), cAcS)
+                if not na(sContinuationFloor) and (showForming or sContinuationFrozen)
+                    f_drawLine(sContinuationBar, sContinuationFloor, sContinuationFrozen ? CSC : color.new(CSC, 55), 1, true)
+                    f_tag(sContinuationFloor, "أرضية استمرار " + f_value(sContinuationFloor) + (sContinuationFrozen ? " (مجمدة)" : ""), CSC)
+        if showZones and not na(sCurrentLevelIdx) and sCurrentLevelIdx >= 0 and sCurrentLevelIdx < array.size(sLevels)
+            BJLevel sv = array.get(sLevels, sCurrentLevelIdx)
+            color zcS = sv.status == LV_FAILED ? CR : sv.status == LV_VIOLATION ? CK : CSR
+            box zs = box.new(sv.effectiveBar, sv.upper, bar_index + 3, sv.lower, border_color = color.new(zcS, 60), bgcolor = color.new(zcS, 90))
+            array.push(zones, zs)
+            f_tag(sv.lower, "S·منطقة اختبار #" + str.tostring(sv.id) + " " + f_levelStatus(sv.status), zcS)
+
+    // ── Fib retracement grid of the ACTIVE legs (R8) ──
+    // R8.2 FIX: the grid is drawn from FROZEN legs only (frozenCeil after ARM
+    // pre-break; continuationCeil once continuationFrozen post-break). The R8.1
+    // behaviour anchored the grid to a MOVING top, so the 38.2% line the trader
+    // anchored to (e.g. IDOLUSDT 0.019947, 2026-10-30) drifted as the leg
+    // extended. Unfrozen legs now draw no grid instead of a misleading one.
+    if not compactView and showFib  // R8.1 FIX: independent toggle
+        array<float> fibRatios = array.from(0.236, 0.382, 0.5, 0.618)
+        if not na(protectedBase)
+            float fibTop = hasBreak ? (continuationFrozen ? continuationCeil : na) : (firstArmed ? frozenCeil : na)
+            if not na(fibTop) and fibTop > protectedBase
+                for fi = 0 to array.size(fibRatios) - 1
+                    float ratio = array.get(fibRatios, fi)
+                    float fy = fibTop - (fibTop - protectedBase) * ratio
+                    f_drawLine(bar_index, fy, color.new(CG, 35), 1, true)
+                    f_tag(fy, "فيبو " + str.tostring(ratio * 100, "#.#") + "% " + f_value(fy), color.new(CG, 35))
+        if enableShort and not na(sProtectedCeil)
+            float sFibBottom = sHasBreak ? (sContinuationFrozen ? sContinuationFloor : na) : (sFirstArmed ? sFrozenFloor : na)
+            if not na(sFibBottom) and sProtectedCeil > sFibBottom
+                for fi2 = 0 to array.size(fibRatios) - 1
+                    float ratio2 = array.get(fibRatios, fi2)
+                    float fy2 = sFibBottom + (sProtectedCeil - sFibBottom) * ratio2
+                    f_drawLine(bar_index, fy2, color.new(CSC, 40), 1, true)
+                    f_tag(fy2, "S·فيبو " + str.tostring(ratio2 * 100, "#.#") + "% " + f_value(fy2), color.new(CSC, 40))
+
+    // ── Measured-move targets (R8) ──
+    if not compactView and showMM
+        if not na(mmTarget)
+            f_drawLine(mmBar, mmTarget, CMM, 1, true)
+            f_tag(mmTarget, "هدف الحركة المقاسة " + f_value(mmTarget), CMM)
+        if enableShort and not na(sMmTarget)
+            f_drawLine(sMmBar, sMmTarget, CMM, 1, true)
+            f_tag(sMmTarget, "S·هدف حركة مقاسة " + f_value(sMmTarget), CMM)
+
+    // ── Statistical respect levels (research) ──
+    if not compactView and showStatLevels and array.size(stats) > 0
+        array<int> selected = array.new<int>()
+        for r = 0 to statMaxShown - 1
+            int best = -1
+            float bestScore = statMinScore * 1.0
+            if array.size(stats) > 0
+                for j = 0 to array.size(stats) - 1
+                    BJStatLevel sl = array.get(stats, j)
+                    if not sl.broken and not array.includes(selected, j) and sl.score >= bestScore and (na(protectedBase) or math.abs(sl.price - protectedBase) > 0.35 * atr) and (na(acceptedBase) or math.abs(sl.price - acceptedBase) > 0.35 * atr)
+                        best := j
+                        bestScore := sl.score
+            if best >= 0
+                array.push(selected, best)
+                BJStatLevel top = array.get(stats, best)
+                color sc = top.side == 1 ? color.new(CB, 45) : color.new(CR, 45)
+                f_drawLine(top.bornBar, top.price, sc, 1, false)
+                f_tag(top.price, "احترام " + str.tostring(top.score, "#") + "/100 (ليست احتمالية)", sc)
+
+    // ── Trade plan overlay: frozen values, live status, trigger-zone box ──
+    if not compactView and showPlanOverlay and enablePlan and not na(lastPlanIdx) and lastPlanIdx < array.size(plans)
+        BJPlan cp = array.get(plans, lastPlanIdx)
+        bool currentEpisode = cp.kind >= 3 ? cp.episodeId == sEpisodeId and not na(sProtectedCeil) : cp.episodeId == episodeId and not na(protectedBase)
+        bool currentLevelValid = cp.kind >= 3 ? not sAcceptanceFailed and not sViolationActive : not acceptanceFailed and not violationActive
+        bool drawPlan = currentEpisode and currentLevelValid and (cp.status == PLAN_PENDING or cp.status == PLAN_ACTIVE)
+        if drawPlan
+            bool cpShort = cp.kind >= 3
+            color planCol = cp.status == PLAN_STOP ? CR : cp.status == PLAN_AMBIG ? CK : cp.status == PLAN_T2 ? CA : cpShort ? CSV : CC
+            f_drawLine(cp.bornBar, cp.entry, planCol, 1, true)
+            f_drawLine(cp.bornBar, cp.stop, CR, 2, true)
+            f_drawLine(cp.bornBar, cp.r1, CB, 1, true)
+            f_drawLine(cp.bornBar, cp.r2, CA, 1, true)
+            float boxLevel = cp.anchorAtBirth
+            float boxTop = math.max(cp.entry, boxLevel)
+            float boxBottom = math.min(cp.entry, boxLevel)
+            if boxTop > boxBottom
+                box pb = box.new(cp.bornBar, boxTop, bar_index + 6, boxBottom, border_color = color.new(planCol, 45), border_width = 1, bgcolor = color.new(planCol, 88))
+                array.push(zones, pb)
+            f_tag(cp.entry, (cpShort ? "دخول SHORT " : "دخول ") + f_value(cp.entry) + " | " + f_planState(cp.status), planCol)
+            f_tag(cp.stop, "إبطال " + f_value(cp.stop) + " (مجمد عند الولادة)", CR)
+            f_tag(cp.r1, "R1 " + f_value(cp.r1), CB)
+            f_tag(cp.r2, "R2 " + f_value(cp.r2), CA)
+
+// ── Readiness gauges (state ladder + pressure evidence + HTF alignment) ────
+f_readyBase(int s) =>
+    switch s
+        ST_OBS => 0.0
+        ST_FORM => 15.0
+        ST_ARM => 40.0
+        ST_NEAR => 60.0
+        ST_BREAK => 70.0
+        ST_ACCEPT => 75.0
+        ST_CONT => 85.0
+        ST_RECOVERY => 45.0
+        ST_REARM => 35.0
+        ST_RESET => 18.0
+        ST_FAIL => 0.0
+        => 0.0
+
+float readinessL = math.min(f_readyBase(state) + (ceilingTouches >= 2 ? 10.0 : 0.0) + (shrinkingPullbacks ? 10.0 : 0.0) + (not na(htfSlope) and htfSlope == 1 ? 10.0 : 0.0), 100.0)
+float readinessS = enableShort ? math.min(f_readyBase(sState) + (sFloorTouches >= 2 ? 10.0 : 0.0) + (sShrinkingRallies ? 10.0 : 0.0) + (not na(htfSlope) and htfSlope == -1 ? 10.0 : 0.0), 100.0) : 0.0
+
+// ── 08  Unified mobile dashboard (4 x 15; rows 11-14 = R8.3 derivatives) ───
+string pos = boardPosition == "Top left" ? position.top_left : boardPosition == "Bottom right" ? position.bottom_right : boardPosition == "Bottom left" ? position.bottom_left : position.top_right
+var table board = table.new(pos, 4, 15, bgcolor = color.new(#101a27, 3), frame_color = #344154, frame_width = 1)
+if barstate.islast
+    table.clear(board, 0, 0, 3, 14)
+    if showBoard and compactView
+        table.cell(board, 0, 0, "BJ MOBILE", text_color = color.white, text_size = size.tiny)
+        table.cell(board, 1, 0, syminfo.ticker, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 2, 0, timeframe.period, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 3, 0, selectL ? "رسم LONG" : selectS ? "رسم SHORT" : "لا بنية قريبة صالحة", text_color = color.yellow, text_size = size.tiny)
+        table.cell(board, 0, 1, "LONG", text_color = CB, text_size = size.tiny)
+        table.cell(board, 1, 1, f_stateAr(state), text_color = CB, text_size = size.tiny)
+        table.cell(board, 2, 1, "SHORT", text_color = CSR, text_size = size.tiny)
+        table.cell(board, 3, 1, enableShort ? f_stateAr(sState) : "معطل", text_color = CSR, text_size = size.tiny)
+
+    if showBoard and not compactView
+        float aRef = hasBreak ? acceptedAtr : protectedAtr
+        float baseRef = hasBreak ? acceptedBase : protectedBase
+        float capRef = hasBreak ? continuationCeil : firstArmed ? frozenCeil : formingCeil
+        float sRef = sHasBreak ? sAcceptedCeil : sProtectedCeil
+        float sFloorRef = sHasBreak ? sContinuationFloor : sFirstArmed ? sFrozenFloor : sFormingFloor
+        float distBase = not na(baseRef) and not na(aRef) and aRef > 0 ? (close - baseRef) / aRef : na
+        float distCap = not na(capRef) and atr > 0 ? (capRef - close) / atr : na
+        bool noChase = not na(distBase) and distBase > noChaseAtr
+        string levelStatus = "—"
+        if not na(currentLevelIdx) and currentLevelIdx < array.size(levels)
+            levelStatus := f_levelStatus(array.get(levels, currentLevelIdx).status)
+        string planStatus = "—"
+        string planIdTxt = "—"
+        if not na(lastPlanIdx) and lastPlanIdx < array.size(plans)
+            BJPlan pp = array.get(plans, lastPlanIdx)
+            planStatus := f_planState(pp.status)
+            planIdTxt := "#" + str.tostring(pp.id) + (pp.kind >= 3 ? " S" : " L")
+        int plansActive = 0
+        int plansT2 = 0
+        int plansStop = 0
+        if array.size(plans) > 0
+            for ps = 0 to array.size(plans) - 1
+                BJPlan pv2 = array.get(plans, ps)
+                if pv2.status == PLAN_ACTIVE
+                    plansActive += 1
+                if pv2.status == PLAN_T2
+                    plansT2 += 1
+                if pv2.status == PLAN_STOP
+                    plansStop += 1
+        string convTxt = armCount > 0 ? str.tostring(breakCount) + "/" + str.tostring(armCount) + " (" + str.tostring(100.0 * breakCount / armCount, "#") + "%)" : "—"
+        string lastA = na(lastEventBar) ? "—" : str.tostring(bar_index - lastEventBar) + " شمعة"
+        table.cell(board, 0, 0, "BJ R8.3 FUSION", bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 1, 0, syminfo.ticker, bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 2, 0, main15m ? "15m" : "RESEARCH TF", bgcolor = #26364b, text_color = #e5b575, text_size = size.tiny)
+        table.cell(board, 3, 0, correctMarket ? "BINANCE·P" : "OTHER", bgcolor = #26364b, text_color = #e5b575, text_size = size.tiny)
+        table.cell(board, 0, 1, "LONG", text_color = #82d5b1, text_size = size.tiny)
+        table.cell(board, 1, 1, f_stateAr(state), text_color = state == ST_FAIL ? #f18e92 : state == ST_RECOVERY ? #dfc07b : state == ST_RESET ? #f0a9a0 : #82d5b1, text_size = size.tiny)
+        table.cell(board, 2, 1, "جاهزية " + str.tostring(readinessL, "#") + " " + f_readyTag(readinessL), text_color = f_readyColor(readinessL), text_size = size.tiny, tooltip = "سلّم الحالة + ضغط المستوى + توافق HTF — ليس احتمالية")
+        table.cell(board, 3, 1, "دخول " + (na(frozenCeil) or hasBreak ? "—" : f_value(frozenCeil + breakAtr * frozenAtr)), text_color = #8dbce2, text_size = size.tiny)
+        table.cell(board, 0, 2, "SHORT", text_color = #e5887f, text_size = size.tiny)
+        table.cell(board, 1, 2, enableShort ? f_stateAr(sState) : "معطل", text_color = sState == ST_FAIL ? #f18e92 : sState == ST_RECOVERY ? #dfc07b : #e5887f, text_size = size.tiny)
+        table.cell(board, 2, 2, enableShort ? "جاهزية " + str.tostring(readinessS, "#") + " " + f_readyTag(readinessS) : "—", text_color = f_readyColor(readinessS), text_size = size.tiny)
+        table.cell(board, 3, 2, enableShort ? "بيع " + (na(sFrozenFloor) or sHasBreak ? "—" : f_value(sFrozenFloor - breakAtr * sFrozenAtr)) : "—", text_color = #c9a3e0, text_size = size.tiny)
+        table.cell(board, 0, 3, "القاعدة", bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 1, 3, f_value(baseRef), text_color = #82d5b1, text_size = size.tiny)
+        table.cell(board, 2, 3, "السقف", bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 3, 3, f_value(capRef), text_color = #8dbce2, text_size = size.tiny)
+        table.cell(board, 0, 4, "سقف S", bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 1, 4, enableShort ? f_value(sRef) : "—", text_color = #e5887f, text_size = size.tiny)
+        table.cell(board, 2, 4, "أرضية S", bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 3, 4, enableShort ? f_value(sFloorRef) : "—", text_color = #c9a3e0, text_size = size.tiny)
+        table.cell(board, 0, 5, "المستوى", text_color = #bbc8d8, text_size = size.tiny)
+        table.cell(board, 1, 5, levelStatus, text_color = acceptanceFailed ? #f18e92 : #82d5b1, text_size = size.tiny)
+        table.cell(board, 2, 5, "الخطة", text_color = #bbc8d8, text_size = size.tiny)
+        table.cell(board, 3, 5, planIdTxt + " " + planStatus, text_color = planStatus == "STOP_TOUCHED" ? #f18e92 : planStatus == "ORDER_UNKNOWN" ? #f0a9a0 : #dfc07b, text_size = size.tiny)
+        table.cell(board, 0, 6, "الاستعادة", text_color = #bbc8d8, text_size = size.tiny)
+        table.cell(board, 1, 6, reignitionConfirmed ? "إعادة اشتعال" : recoveryQualified ? "مؤهلة" : recoveryActive ? "مراقبة" : "—", text_color = #dfc07b, text_size = size.tiny)
+        table.cell(board, 2, 6, "MM", text_color = #bbc8d8, text_size = size.tiny)
+        table.cell(board, 3, 6, not na(mmTarget) ? f_value(mmTarget) : not na(sMmTarget) ? "S " + f_value(sMmTarget) : "—", text_color = #b58ad6, text_size = size.tiny, tooltip = "هدف الحركة المقاسة: ارتفاع الرِجل المكسورة يسقط من مستوى القبول")
+        table.cell(board, 0, 7, "مسافة ATR", bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 1, 7, na(distBase) ? "—" : str.tostring(distBase, "#.##"), text_color = #82d5b1, text_size = size.tiny)
+        table.cell(board, 2, 7, "المطاردة", bgcolor = #26364b, text_color = color.white, text_size = size.tiny)
+        table.cell(board, 3, 7, noChase ? "NO_CHASE" : na(distCap) ? "—" : "سقف " + str.tostring(distCap, "#.##"), text_color = noChase ? #f18e92 : #8dbce2, text_size = size.tiny)
+        table.cell(board, 0, 8, "OI", text_color = #bbc8d8, text_size = size.tiny)
+        table.cell(board, 1, 8, oiState, text_color = oiAligned ? #82d5b1 : #dfc07b, text_size = size.tiny)
+        table.cell(board, 2, 8, "HTF", text_color = #bbc8d8, text_size = size.tiny)
+        table.cell(board, 3, 8, not enableHTF ? "OFF" : not htfValid ? "N/A" : na(htfSlope) ? "—" : htfSlope > 0 ? "صاعد" : htfSlope < 0 ? "هابط" : "عرضي", text_color = htfSlope == 1 ? #82d5b1 : htfSlope == -1 ? #e5887f : #bbc8d8, text_size = size.tiny)
+        table.cell(board, 0, 9, "ARMED→اختراق", text_color = #bbc8d8, text_size = size.tiny, tooltip = "قياس حي على هذا الرمز فقط — عينة proxy وليست احتمالية")
+        table.cell(board, 1, 9, convTxt, text_color = #dfc07b, text_size = size.tiny)
+        table.cell(board, 2, 9, "خطط فاعلة", text_color = #bbc8d8, text_size = size.tiny)
+        table.cell(board, 3, 9, str.tostring(plansActive) + " | T2 " + str.tostring(plansT2) + " | إيقاف " + str.tostring(plansStop), text_color = #dfc07b, text_size = size.tiny)
+        table.cell(board, 0, 10, "الرادار", text_color = #bbc8d8, text_size = size.tiny, tooltip = "مسافة ATR إلى قمة/قاع 48 شمعة — بحثي، ليس تشخيصًا")
+        if radarEnabled and array.size(radarNames) > 0
+            int nR = math.min(array.size(radarNames), 3)
+            array<int> used = array.new<int>()
+            for j = 0 to nR - 1
+                int best = -1
+                float bestVal = na
+                for k = 0 to array.size(radarNames) - 1
+                    bool seen = array.includes(used, k)
+                    float d = array.get(radarDistances, k)
+                    if not seen and (best == -1 or d < bestVal)
+                        best := k
+                        bestVal := d
+                if best >= 0
+                    array.push(used, best)
+                    table.cell(board, 1 + j, 10, array.get(radarNames, best) + " " + str.tostring(array.get(radarDistances, best), "#.#"), text_color = #8dbce2, text_size = size.tiny)
+        else
+            table.cell(board, 1, 10, radarEnabled ? "لا بيانات" : "معطل", text_color = #bbc8d8, text_size = size.tiny)
+            table.cell(board, 2, 10, lastA, text_color = #88929e, text_size = size.tiny, tooltip = lastEvent)
+            table.cell(board, 3, 10, "OHLCV PROXY", text_color = #dfc07b, text_size = size.tiny)
+
+    // ── R8.3 derivatives context rows (both views — Coinalyze-style layer).
+    // Context only: nothing here can create, block or rerank engine events. ──
+    if showBoard and showDerivBoard
+        string aggTxt = not enableDeriv or not derivAggOI ? "معطل" : na(aggOIchg) ? "—" : str.tostring(aggN) + " بورات " + (aggOIchg > 0 ? "▲ +" : aggOIchg < 0 ? "▼ " : "") + str.tostring(aggOIchg * 100.0, "#.##") + "%"
+        string frTxt = not enableDeriv or not derivFR ? "معطل" : na(frPct) ? "MISSING" : str.tostring(frPct, "#.####") + "%" + (na(frAprPct) ? "" : " · " + str.tostring(frAprPct, "#") + "% سن") + (frState == "HOT" ? " · ساخن" : frState == "COLD" ? " · بارد" : "")
+        string lsrTxt = not enableDeriv or not derivLSR ? "معطل" : na(lsr) ? "MISSING" : str.tostring(lsr, "#.##") + (na(lsrPctRank) ? "" : " · " + str.tostring(lsrPctRank, "#") + "%")
+        string liqTxt = not enableDeriv or not derivLiq ? "معطل" : not lqSeen ? "MISSING" : (na(liq6hUsd) ? "—" : str.tostring(liq6hUsd, "#.##") + "$") + (evLiqCascade ? (liqCascadeSide == 1 ? " · كرّ قصير" : " · تدفق طويل") : "")
+        string premTxt = not enableDeriv or not derivPremium ? "معطل" : na(premPct) ? "MISSING" : (premPct > 0 ? "+" : "") + str.tostring(premPct, "#.####") + "%"
+        string cvdTxt = not enableDeriv or not derivCVD ? "معطل" : cvdSlope > 0 ? "▲ صاعد" : cvdSlope < 0 ? "▼ هابط" : "—"
+        color aggCol = na(aggOIchg) ? #bbc8d8 : aggOIchg > 0 ? #82d5b1 : aggOIchg < 0 ? #e5887f : #bbc8d8
+        color frCol = frState == "HOT" ? #f18e92 : frState == "COLD" ? #8dbce2 : #dfc07b
+        color lsrCol = lsrState == "LONG_HEAVY" ? #dfc07b : lsrState == "SHORT_HEAVY" ? #c9a3e0 : #bbc8d8
+        table.cell(board, 0, 11, "OI مجمّع", text_color = #bbc8d8, text_size = size.tiny, tooltip = "متوسط تغير OI على 8 شموع عبر Binance والبورات المختارة، مطبَّع لكل بورة قبل التجميع — سياق وليس إشارة")
+        table.cell(board, 1, 11, aggTxt, text_color = aggCol, text_size = size.tiny)
+        table.cell(board, 2, 11, "التمويل FR", text_color = #bbc8d8, text_size = size.tiny, tooltip = "معدل التمويل للفترة كما تقدمه بورصة الرمز (التقدير السنوي يفترض فترة 8 ساعات) ومئينه مقابل تاريخه الخاص — سياق ازدحام فقط")
+        table.cell(board, 3, 11, frTxt, text_color = frCol, text_size = size.tiny)
+        table.cell(board, 0, 12, "LSR حسابات", text_color = #bbc8d8, text_size = size.tiny, tooltip = "نسبة حسابات طويل/قصير ومئينها مقابل تاريخها الخاص — داعم فقط (القواعد §0.7: الإجماع الطويل وحده ليس إشارة شراء)")
+        table.cell(board, 1, 12, lsrTxt, text_color = lsrCol, text_size = size.tiny)
+        table.cell(board, 2, 12, "تصفيات 6س", text_color = #bbc8d8, text_size = size.tiny, tooltip = "مجموع تصفيات 6 ساعات (عقود × السعر = دولار تقديري) ووسم حدث السلسلة عند تجاوز العتبة")
+        table.cell(board, 3, 12, liqTxt, text_color = evLiqCascade ? (liqCascadeSide == 1 ? #e5484d : #f18e92) : #bbc8d8, text_size = size.tiny)
+        table.cell(board, 0, 13, "بريميوم", text_color = #bbc8d8, text_size = size.tiny, tooltip = "بريميوم العقد الدائم مقابل المؤشر كما تقدمه بورصة الرمز")
+        table.cell(board, 1, 13, premTxt, text_color = #8dbce2, text_size = size.tiny)
+        table.cell(board, 2, 13, "CVD·SIM", text_color = #bbc8d8, text_size = size.tiny, tooltip = "محاكاة تقريبية من شمعات 1m داخل الشمعة — ليست دلتا المنفذين الحقيقية")
+        table.cell(board, 3, 13, cvdTxt, text_color = cvdSlope > 0 ? #82d5b1 : cvdSlope < 0 ? #e5887f : #bbc8d8, text_size = size.tiny)
+        table.cell(board, 0, 14, "N1/N2", text_color = #bbc8d8, text_size = size.tiny, tooltip = "وسوم سياق قانونية: N1 ازدحام هادئ (توافق طويل داخل انضغاط وحجم هادئ)؛ N2 وقود كرّ القصير أثناء فشل الضغط الهابط — كلاهما داعم وليس زنادًا")
+        table.cell(board, 1, 14, n1Crowd ? "N1·CROWD" : "—", text_color = n1Crowd ? #dfc07b : #88929e, text_size = size.tiny)
+        table.cell(board, 2, 14, n2SqueezeFuel ? "N2·SQZ" : "—", text_color = n2SqueezeFuel ? #e5484d : #88929e, text_size = size.tiny)
+        table.cell(board, 3, 14, derivQuality, text_color = derivFeeds >= 4 ? #82d5b1 : derivFeeds >= 2 ? #dfc07b : #88929e, text_size = size.tiny, tooltip = "عدد تغذيات المشتقات الفعالة الآن: OI / FR / LSR / تصفيات / بريميوم")
+
+// ── 09  Data window IDs + event-specific alarms ───────────────────────────
+plot(episodeId, "BJ Episode ID (L)", display = display.data_window)
+plot(attemptId, "BJ Attempt ID (L)", display = display.data_window)
+plot(state, "BJ State (L)", display = display.data_window)
+plot(protectedBase, "BJ Protected Base (L)", display = display.data_window)
+plot(acceptedBase, "BJ Acceptance Base (L)", display = display.data_window)
+plot(mmTarget, "BJ Measured Move (L)", display = display.data_window)
+plot(readinessL, "BJ Readiness (L)", display = display.data_window)
+plot(sEpisodeId, "BJ Episode ID (S)", display = display.data_window)
+plot(sState, "BJ State (S)", display = display.data_window)
+plot(sProtectedCeil, "BJ Protected Ceiling (S)", display = display.data_window)
+plot(sAcceptedCeil, "BJ Acceptance Ceiling (S)", display = display.data_window)
+plot(sMmTarget, "BJ Measured Move (S)", display = display.data_window)
+plot(readinessS, "BJ Readiness (S)", display = display.data_window)
+plot(attemptTerminal ? 1 : 0, "BJ Attempt Locked (L)", display = display.data_window)
+plot(sAttemptTerminal ? 1 : 0, "BJ Attempt Locked (S)", display = display.data_window)
+plot(violCount, "BJ Violations This Attempt (L)", display = display.data_window)
+plot(sViolCount, "BJ Violations This Attempt (S)", display = display.data_window)
+plot(frPct, "BJ Funding Rate % per interval", display = display.data_window)
+plot(frAprPct, "BJ Funding APR % (8h basis)", display = display.data_window)
+plot(frPctRank, "BJ Funding percentile rank", display = display.data_window)
+plot(lsr, "BJ L/S Accounts Ratio", display = display.data_window)
+plot(lsrPctRank, "BJ L/S percentile rank", display = display.data_window)
+plot(aggOIchg * 100.0, "BJ Aggregated OI 8-bar change %", display = display.data_window)
+plot(aggN, "BJ Aggregated OI venues", display = display.data_window)
+plot(nz(lqBuyV) + nz(lqSellV), "BJ Liquidations this bar (contracts)", display = display.data_window)
+plot(liq6hUsd, "BJ Liquidations 6h USD est", display = display.data_window)
+plot(premPct, "BJ Premium %", display = display.data_window)
+plot(cvdSim, "BJ CVD SIM (proxy)", display = display.data_window)
+plot(derivFeeds, "BJ Derivative feeds active", display = display.data_window)
+
+alertcondition(evArm and process, "BJ R8 | ARM proxy (LONG)", "LONG: ceiling frozen at first ARMED — plan pending")
+alertcondition(evNear and process, "BJ R8 | NEAR proxy (LONG)", "LONG: repeated pressure near the frozen ceiling")
+alertcondition(evBreak and process, "BJ R8 | CLOSED BREAK proxy (LONG)", "LONG: closed breakout above the frozen ceiling")
+alertcondition(evBreak2 and process, "BJ R8 | SECONDARY BREAK proxy (LONG)", "LONG: continuation ceiling triggered")
+alertcondition(evReignite and process, "BJ R8 | REIGNITION proxy (LONG)", "LONG: recovery re-ignition confirmed proxy")
+alertcondition(evWatch and process, "BJ R8 | REIGNITION WATCH (LONG)", "LONG: early recovery watch (wick defense)")
+alertcondition(evReclaimFailed and process, "BJ R8 | RECLAIM FAILED (LONG)", "LONG: reclaim window expired — level failed")
+alertcondition(evBoundary and process, "BJ R8 | EPISODE BOUNDARY (LONG)", "LONG: deep anchor lost — episode ended")
+alertcondition(evSArm and process, "BJ R8 | ARM proxy (SHORT)", "SHORT: floor frozen at first ARMED — plan pending")
+alertcondition(evSNear and process, "BJ R8 | NEAR proxy (SHORT)", "SHORT: repeated pressure near the frozen floor")
+alertcondition(evSBreak and process, "BJ R8 | CLOSED BREAKDOWN proxy (SHORT)", "SHORT: closed breakdown below the frozen floor")
+alertcondition(evSBreak2 and process, "BJ R8 | SECONDARY BREAKDOWN proxy (SHORT)", "SHORT: continuation floor triggered")
+alertcondition(evSReignite and process, "BJ R8 | REIGNITION proxy (SHORT)", "SHORT: recovery re-ignition confirmed proxy")
+alertcondition(evSWatch and process, "BJ R8 | REIGNITION WATCH (SHORT)", "SHORT: early recovery watch (wick defense)")
+alertcondition(evSCeilLoss and process, "BJ R8 | CEILING LOSS (SHORT)", "SHORT: closed price above the effective ceiling")
+alertcondition(evBoundary and process or evSBoundary and process, "BJ R8 | EPISODE BOUNDARY (ANY)", "An episode hit its deep boundary — hard reset")
+alertcondition(evStopTouched and process, "BJ R8 | MODEL STOP TOUCHED", "Model stop touched by chart wick; no fill claim")
+alertcondition(evPlanUnknown and process, "BJ R8 | INTRABAR ORDER UNKNOWN", "Bar crossed multiple execution levels; order unknown")
+alertcondition(evBaseLoss and process, "BJ R8 | BASE LOSS (LONG)", "LONG: closed price below the effective base - violation window open")
+alertcondition(evSReclaimFailed and process, "BJ R8 | RECLAIM FAILED (SHORT)", "SHORT: reclaim window expired - level failed")
+alertcondition(evContested and process, "BJ R8.2 | RETEST BROKEN (LONG)", "LONG: retest zone contested/locked after repeated failed reclaims")
+alertcondition(evSContested and process, "BJ R8.2 | RETEST BROKEN (SHORT)", "SHORT: retest zone contested/locked after repeated failed reclaims")
+alertcondition(evLiqCascade and process, "BJ R8.3 | LIQUIDATION CASCADE", "Liquidation volume spike vs its own non-zero median — context event, not a structural state change")

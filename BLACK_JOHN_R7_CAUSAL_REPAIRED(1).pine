@@ -1,0 +1,860 @@
+//@version=6
+// ============================================================================
+// BLACK JOHN — BINANCE CANONICAL R7 — SINGLE-CHART CAUSAL VISUALIZER
+// ============================================================================
+// Analytical authority : BLACK_JOHN_BINANCE_CANONICAL_SKILL.md
+//                        (BJ_CANONICAL_FINAL_30D_TRIBUNAL_N1_N2_2026-09-05)
+// Stack revision       : BJ_BINANCE_STACK_2026-09-02_PARALLEL_CAUSAL_R7
+// Execution plan       : BLACK_JOHN_TRADINGVIEW_PINE_V6_IMPLEMENTATION_PLAN.md
+// ----------------------------------------------------------------------------
+// HONESTY CONTRACT (binding — plan §1/§3):
+//   * Native Binance families (Number of Trades, true Quote Volume, Taker
+//     Buy/Sell, OI Quantity, Global/Top L/S) are NOT Pine-native and Pine
+//     cannot call the Binance API. Outputs are therefore TIERED:
+//       CANONICAL_CORE_PARTIAL  — only with a user-VERIFIED OI feed attached
+//       STRUCTURAL_PROXY        — chart OHLCV evidence, OI/L/S/Trades unobserved
+//     Missing families are DISCLOSED, never fabricated. UNOBSERVED != FAILED.
+//   * This repair is verified against THIS FILE only; external skill parity
+//     cannot be certified without the referenced canonical skills document.
+//   * Thresholds remain the original declared Measurement Profile inputs.
+//   * Volume and quoteProxy are dependent; only volume + range form the
+//     independent OHLCV execution pulse (never double-count a derived proxy).
+//   * Closed-bar state transitions only (barstate.isconfirmed); optional
+//     same-TF feeds use lookahead_off. Non-15m charts are labeled PROXY.
+//   * Missing OI never satisfies a required material-OI-failure condition.
+// ============================================================================
+
+indicator(
+     "BLACK JOHN R7 — Single-Chart Causal Visualizer",
+     shorttitle   = "BJ-R7",
+     overlay      = true,
+     max_lines_count  = 500,
+     max_labels_count = 500,
+     max_boxes_count  = 500,
+     max_bars_back    = 500,
+     dynamic_requests = true
+)
+
+// ============================================================================
+// 0. ENUMS — type-safe Canonical vocabulary
+// ============================================================================
+
+enum BJState
+    OBSERVATION         = "OBSERVATION"
+    EXEC_ANOMALY_WATCH  = "EXEC_ANOMALY_WATCH"
+    PREMOVE_BUILDUP     = "PREMOVE_BUILDUP"
+    ARMED               = "ARMED"
+    ARMED_ROTATION      = "ARMED_ROTATION"
+    NEAR_IGNITION       = "NEAR_IGNITION"
+    LIVE_IGNITION       = "LIVE_IGNITION"
+    ACCEPTANCE_WATCH    = "ACCEPTANCE_WATCH"
+    FOLLOW_THROUGH      = "FOLLOW_THROUGH"
+    ACTIVE_CONTINUATION = "ACTIVE_CONTINUATION"
+    LATE_OVEREXTENDED   = "LATE_OVEREXTENDED"
+    RESET               = "RESET"
+    FAILURE             = "FAILURE"
+
+enum BJTier
+    CORE_PARTIAL     = "CANONICAL_CORE_PARTIAL"
+    STRUCTURAL_PROXY = "STRUCTURAL_PROXY"
+    INSUFFICIENT     = "INSUFFICIENT_DATA"
+
+enum BJOiPath
+    UNOBSERVED        = "UNOBSERVED"
+    DELEVER_RETENTION = "DELEVERAGING_RETENTION"
+    QUIET_BUILD       = "QUIET_BUILD"
+    NON_COLLAPSE      = "NON_COLLAPSE"
+    PROGRESSIVE       = "PROGRESSIVE_ACCEL"
+    CATCH_UP          = "DELAYED_CATCH_UP"
+    MATERIAL_FAILURE  = "MATERIAL_FAILURE"
+
+enum BJUi
+    CLEAN    = "CLEAN"
+    ANALYST  = "ANALYST"
+    FORENSIC = "FORENSIC"
+
+// ============================================================================
+// 1. INPUTS
+// ============================================================================
+
+string G_MP   = "② Measurement Profile (declared & frozen per run)"
+string G_FEED = "③ Optional verified feeds (Binance-equivalent)"
+string G_UI   = "④ Display"
+
+// ---- Measurement Profile — DISCLOSED, not Canonical-native numbers ---------
+int   i_baseLen        = input.int(24,    "Baseline median window (prior closed bars)", minval = 12, maxval = 200, group = G_MP, tooltip = "Canonical §6: median of the PREVIOUS 24 closed candles; ≥12 minimum.")
+int   i_baseCtxLen     = input.int(72,    "Extended context window", minval = 48, maxval = 300, group = G_MP, tooltip = "Canonical §6: extended context 48–72.")
+float i_pulseVolMult   = input.float(2.0, "Pulse: volume × baseline",  minval = 1.1, step = 0.1, group = G_MP, tooltip = "Canonical §7 guide ≈ 2×.")
+float i_pulseRngMult   = input.float(1.5, "Pulse: range × baseline (avg-size proxy)", minval = 1.1, step = 0.1, group = G_MP, tooltip = "Canonical §7 guide ≈ 1.5×.")
+int   i_clusterWinA    = input.int(3,     "Cluster window A (bars)", minval = 2, maxval = 10, group = G_MP, tooltip = "§7: ≥2 clear pulses within 3 candles.")
+int   i_clusterWinB    = input.int(12,    "Cluster window B (bars)", minval = 6, maxval = 24, group = G_MP, tooltip = "§7: ≥3 pulses within 6–12 candles.")
+int   i_coolBars       = input.int(10,    "Epoch cooling bars (no pulse)", minval = 2, maxval = 40, group = G_MP, tooltip = "R7: ordinary cooling preserves the epoch; cooling ≠ failure.")
+int   i_pivotL         = input.int(5,     "Pivot left bars",  minval = 1, maxval = 50, group = G_MP)
+int   i_pivotR         = input.int(5,     "Pivot right bars (confirmation lag)", minval = 1, maxval = 50, group = G_MP, tooltip = "A pivot is KNOWN only after this many closed bars; decisions key on confirmation time, never formation time.")
+float i_breakMarginAtr = input.float(0.10,"Closed-break margin ×ATR14", minval = 0.0, step = 0.05, group = G_MP, tooltip = "CLOSED_PRICE_BREAK = 15m close above the FROZEN ceiling + margin.")
+float i_retainTolAtr   = input.float(1.0, "Retention tolerance below anchor ×ATR14", minval = 0.1, step = 0.1, group = G_MP, tooltip = "§8 dual-anchor retention band.")
+int   i_acceptMaxBars  = input.int(8,     "ACCEPTANCE_WATCH max age (15m bars)", minval = 2, maxval = 16, group = G_MP, tooltip = "Canonical: ≈30–120 minutes post-trigger → 2–8 bars of 15m.")
+float i_noChaseAtr     = input.float(3.0, "NO_CHASE distance from accepted base ×ATR14", minval = 0.5, step = 0.5, group = G_MP, tooltip = "P59 entry-asymmetry warning; never erases structural state.")
+int   i_ceilMinTests   = input.int(2,     "Ceiling pressure: min independent tests", minval = 2, maxval = 6, group = G_MP)
+int   i_ceilMinGap     = input.int(3,     "Min bars between independent ceiling tests", minval = 1, maxval = 12, group = G_MP)
+float i_oiNoisePct     = input.float(2.0, "OI noise floor (% of OI median)", minval = 0.1, step = 0.1, group = G_MP, tooltip = "Verified-OI feeds only. OI direction alone NEVER gates (multi-path lock §1.1.5).")
+
+// ---- Optional verified feeds ------------------------------------------------
+// The symbol is read from the ACTIVE chart. OI still needs explicit verification.
+bool   i_useOi      = input.bool(false, "Enable OI feed (auto chart symbol)", group = G_FEED, tooltip = "Uses the active Binance perpetual chart's matching _OI symbol, ONLY when verified as OI QUANTITY with equivalent cadence. Leave OFF if unknown.")
+bool   i_oiVerified = input.bool(false, "I verified OI unit/venue/cadence parity", group = G_FEED, tooltip = "Mandatory honesty gate (plan §3). An available _OI ticker alone does not prove unit equivalence.")
+bool   i_useSpot    = input.bool(false, "Enable same-asset Binance Spot availability check", group = G_FEED, tooltip = "The spot symbol is derived automatically from the active chart. Missing listings remain UNOBSERVED.")
+
+// ---- UI ----------------------------------------------------------------------
+BJUi  i_mode       = input.enum(BJUi.CLEAN, "UI mode", group = G_UI)
+bool  i_showZones  = input.bool(true, "Structure zones (base/ceiling)", group = G_UI)
+bool  i_auditAnchors = input.bool(false, "Audit: show measured pre-cluster close and cluster low", group = G_UI, tooltip = "Optional raw anchors of the last valid execution epoch. These are measured candles, NOT new support/resistance forecasts.")
+bool  i_showPulses = input.bool(true, "Execution pulse dots (ANALYST+)", group = G_UI)
+bool  i_showWatch  = input.bool(true, "R7 DISCOVERY_WATCH markers (ANALYST+)", group = G_UI)
+bool  i_showPanel  = input.bool(true, "Status panel", group = G_UI)
+int   i_histEvents = input.int(60,   "Max historical markers kept", minval = 5, maxval = 450, group = G_UI)
+
+// ============================================================================
+// 2. RUNTIME ENVIRONMENT GATE (fail-closed, plan §3)
+// ============================================================================
+
+if not chart.is_standard and barstate.isfirst
+    runtime.error("BJ-R7: non-standard chart (Renko/HA/PnF) is inadmissible price evidence (Canonical file/TF authority). Use a standard candlestick chart.")
+
+bool   is15m  = timeframe.in_seconds() == 900
+string opMode = is15m ? "NATIVE_15M" : "CHART_TF_PROXY — NOT 15M PARITY"
+
+// Auto-follow the instrument selected in the chart. Never fall back to BTC.
+string chartSymbol  = ticker.standard(syminfo.tickerid)
+bool   binanceChart = syminfo.prefix == "BINANCE"
+string i_oiTicker   = binanceChart ? (syminfo.prefix + ":" + syminfo.ticker + "_OI") : ""
+string i_spotTicker = binanceChart and syminfo.basecurrency != "" and syminfo.currency != "" ?
+                      ("BINANCE:" + syminfo.basecurrency + syminfo.currency) : ""
+
+// ============================================================================
+// 3. TYPES
+// ============================================================================
+
+type EpochRec
+    int   id
+    int   episodeId       // episode ownership prevents stale-epoch reuse
+    int   firstPulseBar
+    int   firstPulseTime   // bar_time anchor: no 9999-bar drawing limit
+    int   clusterDoneBar
+    int   lastPulseBar
+    float preClose        // frozen pre-cluster close anchor (dual anchor A)
+    float clusterLow      // frozen cluster-low anchor (dual anchor B)
+    bool  active
+
+type EpisodeRec
+    int     id
+    int     startedBar
+    BJState state
+    int     armedBar
+    int     armedTime      // frozen ceiling/floor drawing anchor (same ARMED event)
+    float   frozenCeiling   // write-once at first ARMED of the attempt (§1.1.4)
+    int     ceilingFrozenAt
+    float   protectedFloor
+    int     firstTriggerBar // IMMUTABLE (§11.1)
+    int     firstTriggerTime
+    int     secondaryCount
+    int     lastSecondaryBar
+    float   contCeiling     // post-trigger continuation ceiling — never rewrites frozenCeiling
+    float   acceptedBase    // latest accepted higher base (rebasing)
+    bool    failedAttempt
+    bool    alive
+    int     baseLostBar       // first confirmed break below frozen epoch low
+    bool    failedReclaimSeen // subsequent wick into lost level + close below
+    bool    oiFailureSeen     // observed material OI failure during base loss
+
+// ============================================================================
+// 4. CORE DATA & SELF-BASELINE (Canonical §5/§6 — PRIOR closed bars only)
+// ============================================================================
+
+float atr14      = ta.atr(14)
+float quoteProxy = volume * close          // DISCLOSED derived proxy (not native Binance quoteAssetVolume)
+float rng        = high - low
+
+// Baselines shifted [1]: the current bar is NEVER inside its own baseline (§6).
+float baseVol    = ta.median(volume[1],     i_baseLen)
+float baseQuote  = ta.median(quoteProxy[1], i_baseLen)
+float baseRng    = ta.median(rng[1],        i_baseLen)
+bool  baseReady  = bar_index > i_baseLen + i_pivotR + 1 and baseVol > 0 and baseRng > 0
+
+// Relative execution dimensions vs the symbol's OWN baseline (§4/§7)
+float volX   = baseReady ? volume     / baseVol   : na
+float quoteX = baseReady ? quoteProxy / baseQuote : na
+float rngX   = baseReady ? rng        / baseRng   : na
+
+// Execution Pulse (§7): two genuinely independent available dimensions.
+// volume*close is mathematically dependent on volume and cannot count twice.
+// OHLCV-only method: volume expansion AND price-range expansion; genuine
+// trade-count/average-trade-size evidence remains UNOBSERVED.
+int  pulseDims = (volX >= i_pulseVolMult ? 1 : 0) + (rngX >= i_pulseRngMult ? 1 : 0)
+bool isPulse   = baseReady and pulseDims == 2
+
+// ============================================================================
+// 5. OPTIONAL VERIFIED OI FEED (multi-path OI engine, §9)
+// ============================================================================
+
+// The state engine is intentionally chart-TF native. An OI series sampled
+// from 15m on a 30m chart cannot reconstruct the missing 15m state events.
+// Accordingly, OI may participate ONLY on a verified, native 15m chart.
+bool  oiWanted = is15m and i_useOi and i_oiVerified and i_oiTicker != ""
+float oiRaw    = oiWanted ? request.security(i_oiTicker, "15", close, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true) : na
+bool  oiAvail  = oiWanted and not na(oiRaw)
+
+// Spot is used only to verify same-asset feed availability, not to alter the state machine.
+float spotRaw   = i_useSpot and i_spotTicker != "" ? request.security(i_spotTicker, timeframe.period, close, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true) : na
+bool  spotAvail = i_useSpot and not na(spotRaw)
+
+float oiMed      = ta.median(oiRaw, i_baseLen)
+float oiDelta    = oiAvail ? oiRaw - oiRaw[1] : na
+float oiDeltaMed = ta.median(math.abs(ta.change(oiRaw)), i_baseLen)
+float oiNoise    = math.max(nz(oiDeltaMed, 0.0), nz(oiMed, 0.0) * i_oiNoisePct / 100.0)
+
+// OI up/down step counts over the last 12 bars (progressive test)
+int oiUpSteps = 0
+int oiDnSteps = 0
+if oiAvail
+    for k = 0 to 11
+        if not na(oiRaw[k]) and not na(oiRaw[k+1])
+            oiUpSteps += oiRaw[k] > oiRaw[k+1] ? 1 : 0
+            oiDnSteps += oiRaw[k] < oiRaw[k+1] ? 1 : 0
+
+// ============================================================================
+// 6. PRICE STRUCTURE ENGINE (plan §5) — causal pivots, bases, ceilings
+// ============================================================================
+
+float pHi = ta.pivothigh(i_pivotL, i_pivotR)
+float pLo = ta.pivotlow(i_pivotL, i_pivotR)
+
+var array<EpochRec>   epochs   = array.new<EpochRec>()
+var array<EpisodeRec> episodes = array.new<EpisodeRec>()
+
+var int   nextEpisodeId = 1
+var int   nextEpochId   = 0
+var float candCeiling   = na
+var float candFloor     = na
+var int   ceilTests     = 0
+var float lastPullDepth = na
+var bool  pullShrink    = false
+var int   lastCeilBar   = na
+// Rolling low between confirmed independent tests; the first touch only
+// starts measurement. Do not mix the preceding unrelated base in pullbacks.
+var float lowSinceTest   = na
+var int   lastPulseBar  = na
+var int   lastPulseTime = na
+var array<int> pulseBars = array.new<int>()
+var map<string, bool> alertedKeys = map.new<string, bool>()   // dedup by immutable transition identity (§1.1.9)
+var BJState prevCommittedState = BJState.OBSERVATION            // state just BEFORE the most recently closed transition
+
+EpisodeRec cur = array.size(episodes) > 0 ? array.last(episodes) : na
+if na(cur)
+    cur := EpisodeRec.new(nextEpisodeId, 0, BJState.OBSERVATION, na, na, na, na, na, na, na, 0, na, na, na, false, true, na, false, false)
+    array.push(episodes, cur)
+
+bool confirmed = barstate.isconfirmed
+bool failureTransition = false
+bool proxyResetTransition = false
+int  failedEpisodeId   = na
+int  proxyResetEpisodeId = na
+
+// --- Candidate ceiling/floor maintenance -------------------------------------
+// Retain the original candidate-selection rule (highest confirmed pivot),
+// but never carry test evidence between DIFFERENT price levels.
+float ceilingBefore = nz(cur.frozenCeiling, candCeiling)
+if confirmed and not na(pHi) and na(cur.armedBar)
+    candCeiling := na(candCeiling) ? pHi : math.max(candCeiling, pHi)
+if confirmed and not na(pLo)
+    if na(candFloor) or na(cur.armedBar)
+        candFloor := pLo
+    else
+        candFloor := math.max(candFloor, pLo)
+float refCeil = nz(cur.frozenCeiling, candCeiling)
+if confirmed and not na(ceilingBefore) and not na(refCeil) and refCeil != ceilingBefore
+    ceilTests := 0
+    lastPullDepth := na
+    pullShrink := false
+    lastCeilBar := na
+    lowSinceTest := na
+
+// --- Ceiling pressure: price must ACTUALLY touch the level, not merely
+// remain far above it. Post-trigger continuation is a different structure.
+if confirmed
+    lowSinceTest := na(lowSinceTest) ? low : math.min(lowSinceTest, low)
+bool touchCeil = not na(refCeil) and na(cur.firstTriggerBar) and
+                 high >= refCeil - i_retainTolAtr * atr14 and
+                 low <= refCeil + i_breakMarginAtr * atr14 and
+                 close <= refCeil + i_breakMarginAtr * atr14
+if confirmed and touchCeil and (na(lastCeilBar) or bar_index - lastCeilBar >= i_ceilMinGap)
+    if not na(lastCeilBar)
+        float depth = math.max(0.0, refCeil - lowSinceTest)
+        pullShrink := not na(lastPullDepth) and depth < lastPullDepth
+        lastPullDepth := depth
+    else
+        pullShrink := false
+        lastPullDepth := na
+    ceilTests += 1
+    lastCeilBar := bar_index
+    lowSinceTest := low
+
+// ============================================================================
+// 7. EXECUTION EPOCH LIFECYCLE (§7/§7.1 + R7 windows 5/10/20/40)
+// ============================================================================
+
+if confirmed and isPulse
+    array.push(pulseBars, bar_index)
+    lastPulseBar := bar_index
+    lastPulseTime := time
+    if array.size(pulseBars) > 128
+        array.shift(pulseBars)
+
+f_pulses(int win) =>
+    int c = 0
+    if array.size(pulseBars) > 0
+        for i = array.size(pulseBars) - 1 to 0
+            if bar_index - array.get(pulseBars, i) < win
+                c += 1
+            else
+                break
+    c
+
+// Identify the earliest OBSERVED pulse in a completed cluster. A 12-bar
+// cluster and a 3-bar cluster have different first-pulse anchors.
+f_first_pulse(int win) =>
+    int first = na
+    if array.size(pulseBars) > 0
+        for i = array.size(pulseBars) - 1 to 0
+            int b = array.get(pulseBars, i)
+            if bar_index - b < win
+                first := b
+            else
+                break
+    first
+
+int pulses5  = f_pulses(5)
+int pulses10 = f_pulses(10)
+int pulses20 = f_pulses(20)
+int pulses40 = f_pulses(40)
+int pulsesA  = f_pulses(i_clusterWinA)
+int pulsesB  = f_pulses(i_clusterWinB)
+
+// Cluster completion (§7): ≥2 clear pulses in window A OR ≥3 in window B.
+bool clusterDone  = pulsesA >= 2 or pulsesB >= 3
+bool epochCooling = not na(lastPulseBar) and (bar_index - lastPulseBar) >= i_coolBars
+bool hasEpoch     = array.size(epochs) > 0 and array.last(epochs).episodeId == cur.id
+bool epochActive  = hasEpoch and array.last(epochs).active
+int  clusterFirstBar = clusterDone ? (pulsesB >= 3 ? f_first_pulse(i_clusterWinB) : f_first_pulse(i_clusterWinA)) : na
+int  clusterAge = not na(clusterFirstBar) ? bar_index - clusterFirstBar : na
+// Call the rolling minimum on every bar (Pine series-history consistency).
+// A valid cluster age is strictly inside the input's <=24-bar window.
+float clusterCandidateLow = ta.lowest(low, not na(clusterAge) ? clusterAge + 1 : i_clusterWinB)
+float clusterCandidatePre = not na(clusterAge) ? close[clusterAge + 1] : na
+int   clusterCandidateTime = not na(clusterAge) ? time[clusterAge] : na
+
+// A cooled execution epoch does NOT erase its structural anchors.
+// Do not reuse pulses belonging to a previously cooled epoch to create a
+// spurious new one. Every new epoch is owned by the current episode.
+bool freshCluster = not hasEpoch or (not epochActive and not na(clusterFirstBar) and clusterFirstBar > array.last(epochs).lastPulseBar)
+if confirmed and clusterDone and freshCluster and not na(clusterCandidatePre) and not na(clusterCandidateLow)
+    nextEpochId += 1
+    array.push(epochs, EpochRec.new(nextEpochId, cur.id, clusterFirstBar, clusterCandidateTime, bar_index, lastPulseBar, clusterCandidatePre, clusterCandidateLow, true))
+    hasEpoch := true
+    epochActive := true
+// Update the last-pulse identity whenever a real new pulse occurs, even if a
+// full cluster is not repeated on that bar.
+if confirmed and epochActive and isPulse
+    EpochRec currentEpoch = array.last(epochs)
+    currentEpoch.lastPulseBar := bar_index
+    array.set(epochs, array.size(epochs) - 1, currentEpoch)
+if confirmed and epochActive and epochCooling and pulsesA == 0
+    EpochRec currentEpoch = array.last(epochs)
+    currentEpoch.active := false
+    array.set(epochs, array.size(epochs) - 1, currentEpoch)
+    epochActive := false
+
+// ============================================================================
+// 8. DUAL-ANCHOR RETENTION (§8/§8.1)
+// ============================================================================
+
+bool retentionOK  = false
+bool higherBaseOK = false
+if hasEpoch
+    EpochRec e = array.last(epochs)
+    bool anchorA = close >= e.preClose   - i_retainTolAtr * atr14
+    bool anchorB = low   >= e.clusterLow - 0.25 * atr14
+    retentionOK  := anchorA and anchorB
+    higherBaseOK := not na(candFloor) and candFloor > e.clusterLow + 0.5 * atr14
+
+// ============================================================================
+// 9. OI × PRICE RESPONSE — retention vs failure resolved WITH price (§9)
+// ============================================================================
+
+BJOiPath oiPath   = BJOiPath.UNOBSERVED
+bool     oiMatFail = false
+if oiAvail and baseReady
+    bool oiUp         = oiDelta >  oiNoise
+    bool oiDown       = oiDelta < -oiNoise
+    bool progressive  = oiUpSteps > oiDnSteps and oiUpSteps >= 4
+    bool abnormalDrop = oiDelta < -2.0 * oiNoise
+    // Material OI Failure (3-part §9): abnormal move + branch meaning lost +
+    // NOT reclassifiable as Deleveraging Retention (price must retain).
+    oiMatFail := abnormalDrop and not retentionOK
+    oiPath := oiMatFail                      ? BJOiPath.MATERIAL_FAILURE  :
+              abnormalDrop and retentionOK   ? BJOiPath.DELEVER_RETENTION :
+              progressive                    ? BJOiPath.PROGRESSIVE       :
+              oiUp and not na(cur.firstTriggerBar) ? BJOiPath.CATCH_UP    :
+              oiUp                           ? BJOiPath.QUIET_BUILD       :
+                                               BJOiPath.NON_COLLAPSE
+
+// Multi-path OI lock (§1.1.5): every non-failure branch is coherent.
+// UNOBSERVED ≠ FAILED — unknown OI never acts as a negative gate.
+bool oiCoherent = oiPath != BJOiPath.MATERIAL_FAILURE
+
+// ============================================================================
+// 10. CANONICAL STATE MACHINE (§11 + R7) — closed bars only
+// ============================================================================
+
+if confirmed and baseReady
+    BJState committedBefore = cur.state
+    BJState newState = cur.state
+
+    // -- FAILURE: ALL FOUR observed facts required in this episode:
+    //    price break, subsequent attempted-but-failed reclaim, observed
+    //    material OI failure, and execution contraction. Never infer OI loss
+    //    from the absence of an OI feed. Execution cooling != base failure.
+    float epochBaseLow = hasEpoch ? array.last(epochs).clusterLow : na
+    bool baseLost = hasEpoch and close < epochBaseLow - i_retainTolAtr * atr14
+    if hasEpoch
+        if close >= epochBaseLow
+            // Full price reclaim invalidates the pending base-loss sequence.
+            cur.baseLostBar := na
+            cur.failedReclaimSeen := false
+            cur.oiFailureSeen := false
+        else if baseLost and na(cur.baseLostBar)
+            cur.baseLostBar := bar_index
+        if not na(cur.baseLostBar) and bar_index > cur.baseLostBar and
+           high >= epochBaseLow and close < epochBaseLow - i_retainTolAtr * atr14
+            cur.failedReclaimSeen := true
+        if not na(cur.baseLostBar) and oiAvail and oiMatFail
+            cur.oiFailureSeen := true
+    bool execContract = pulses20 == 0
+    bool priceFailureEvidence = not na(cur.baseLostBar) and cur.failedReclaimSeen and execContract
+    bool fullFailure = priceFailureEvidence and cur.oiFailureSeen
+    // Price-only boundary when OI is UNOBSERVED: a separately named
+    // structural reset, NEVER a claim of the full canonical FAILURE package.
+    bool priceOnlyBoundary = priceFailureEvidence and not cur.oiFailureSeen and not oiAvail
+
+    // -- RESET: controlled flush while the broader base survives.
+    bool resetCond = hasEpoch and not baseLost and execContract and close < array.last(epochs).preClose and
+                     (cur.state == BJState.ARMED or cur.state == BJState.ARMED_ROTATION or cur.state == BJState.NEAR_IGNITION)
+
+    // -- LIVE_IGNITION (§11.1): CLOSED break above FROZEN ceiling + material
+    //    execution expansion + price acceptance + coherent OI path.
+    bool closedBreak = not na(cur.frozenCeiling) and close > cur.frozenCeiling + i_breakMarginAtr * atr14
+    bool acceptance  = closedBreak and low >= cur.frozenCeiling - 0.5 * atr14
+    bool liveTrig    = closedBreak and isPulse and acceptance and oiCoherent
+
+    // -- Continuation break: closed break of the CONTINUATION ceiling (a NEW
+    //    post-trigger anchor; the frozen first ceiling is never rewritten).
+    bool contBreak = not na(cur.firstTriggerBar) and not na(cur.contCeiling) and
+                     close > cur.contCeiling + i_breakMarginAtr * atr14 and isPulse and oiCoherent
+
+    // -- NEAR_IGNITION (P54): ARMED + repeated ceiling pressure + smaller
+    //    pullbacks + renewed execution + protected base.
+    bool renewedExec = pulsesA >= 1
+    bool nearIgn = (cur.state == BJState.ARMED or cur.state == BJState.ARMED_ROTATION) and
+                   ceilTests >= i_ceilMinTests and pullShrink and renewedExec and retentionOK
+
+    // -- ARMED (P52): protected/retained structure + valid OI branch +
+    //    repeated meaningful execution. Fresh OI gain NOT required (§1.1.5).
+    bool armedCond   = epochActive and retentionOK and oiCoherent and pulsesB >= 3 and not na(candCeiling) and not na(candFloor)
+
+    // -- PREMOVE_BUILDUP (P51): ≥2 pulses + partial retention + coherent OI.
+    bool premoveCond = epochActive and pulsesB >= 2 and oiCoherent and (retentionOK or not na(candFloor))
+
+    // ---- transitions (priority order) ----
+    if fullFailure
+        newState := BJState.FAILURE
+    else if priceOnlyBoundary
+        newState := BJState.RESET
+    else if liveTrig and na(cur.firstTriggerBar)
+        newState := BJState.LIVE_IGNITION
+    else if nearIgn
+        newState := BJState.NEAR_IGNITION
+    else if resetCond
+        newState := BJState.RESET
+    else if armedCond and (cur.state == BJState.OBSERVATION or cur.state == BJState.EXEC_ANOMALY_WATCH or cur.state == BJState.PREMOVE_BUILDUP)
+        newState := BJState.ARMED
+    else if premoveCond and cur.state == BJState.OBSERVATION
+        newState := BJState.PREMOVE_BUILDUP
+    else if isPulse and cur.state == BJState.OBSERVATION
+        newState := BJState.EXEC_ANOMALY_WATCH
+
+    // ---- post-trigger lifecycle (§11): ACCEPTANCE (≈30–120 min) →
+    //      FOLLOW_THROUGH → ACTIVE_CONTINUATION; rebased to LATEST accepted base.
+    //      LIVE bar itself is exempt (it is the immutable trigger candle).
+    if not na(cur.firstTriggerBar) and not priceOnlyBoundary and newState != BJState.FAILURE and newState != BJState.LIVE_IGNITION
+        int   barsSinceTrig = bar_index - cur.firstTriggerBar
+        float refBase       = nz(cur.acceptedBase, cur.frozenCeiling)
+        bool  baseOK        = not na(refBase) and low >= refBase - i_retainTolAtr * atr14
+        if barsSinceTrig <= i_acceptMaxBars and baseOK
+            newState := BJState.ACCEPTANCE_WATCH
+        else if baseOK and renewedExec
+            newState := BJState.FOLLOW_THROUGH
+        else if baseOK
+            newState := BJState.ACTIVE_CONTINUATION
+
+    // ---- RE-ARM (P47/P53): failed attempt, base survives, OI coherent,
+    //      execution returns — same episode, no untouched-PRE regression.
+    if not priceOnlyBoundary and cur.failedAttempt and na(cur.firstTriggerBar) and retentionOK and oiCoherent and renewedExec and
+       (newState == BJState.RESET or newState == cur.state)
+        newState := BJState.ARMED_ROTATION
+
+    // ---- LATE / OVEREXTENDED (P60): extension + QUALITY deterioration only.
+    //      Appreciation alone is never "late" (§12).
+    bool overext      = not na(cur.acceptedBase) and (close - cur.acceptedBase) > i_noChaseAtr * atr14
+    bool qualityDecay = execContract or (oiAvail and oiPath == BJOiPath.MATERIAL_FAILURE)
+    if overext and qualityDecay and (newState == BJState.ACTIVE_CONTINUATION or newState == BJState.FOLLOW_THROUGH)
+        newState := BJState.LATE_OVEREXTENDED
+
+    // ---- ledger writes (write-once rules) ----
+    if newState == BJState.ARMED and na(cur.armedBar)
+        cur.armedBar        := bar_index
+        cur.armedTime       := time
+        cur.frozenCeiling   := candCeiling            // FREEZE activation ceiling
+        cur.ceilingFrozenAt := bar_index
+        cur.protectedFloor  := candFloor
+    if newState == BJState.LIVE_IGNITION and na(cur.firstTriggerBar)
+        cur.firstTriggerBar  := bar_index             // IMMUTABLE first trigger
+        cur.firstTriggerTime := time
+        cur.acceptedBase     := cur.frozenCeiling     // trigger base
+        cur.contCeiling      := na
+    if contBreak and newState != BJState.FAILURE and not priceOnlyBoundary
+        cur.secondaryCount   += 1                     // SECONDARY_TRIGGER #n
+        cur.lastSecondaryBar := bar_index
+        cur.contCeiling      := na                    // re-arm for the next ceiling
+    // evolve the continuation ceiling from post-trigger confirmed pivot highs
+    if not na(cur.firstTriggerBar) and not na(pHi) and bar_index - i_pivotR > cur.firstTriggerBar
+        cur.contCeiling := na(cur.contCeiling) ? pHi : math.max(cur.contCeiling, pHi)
+    // Never rebase from a pivot FORMED before the first trigger, even when
+    // that pivot was only confirmed afterward.
+    if not na(cur.firstTriggerBar) and not na(pLo) and bar_index - i_pivotR > cur.firstTriggerBar and
+       pLo > nz(cur.acceptedBase, pLo) - i_retainTolAtr * atr14
+        cur.acceptedBase := math.max(nz(cur.acceptedBase, pLo), pLo)
+    // failed attempt: approached but closed back below ceiling without trigger
+    if (cur.state == BJState.ARMED or cur.state == BJState.NEAR_IGNITION) and na(cur.firstTriggerBar) and
+       not na(cur.frozenCeiling) and close < cur.frozenCeiling - i_retainTolAtr * atr14
+        cur.failedAttempt := true
+
+    // Complete FAILURE and price-only proxy reset are DISTINCT recorded
+    // causes of a new structural episode. They never share an alert label.
+    if (newState == BJState.FAILURE or priceOnlyBoundary) and cur.alive
+        failureTransition := newState == BJState.FAILURE
+        proxyResetTransition := priceOnlyBoundary
+        failedEpisodeId := failureTransition ? cur.id : na
+        proxyResetEpisodeId := proxyResetTransition ? cur.id : na
+        cur.alive := false
+        cur.state := failureTransition ? BJState.FAILURE : BJState.RESET
+        array.set(episodes, array.size(episodes) - 1, cur)
+        nextEpisodeId += 1
+        cur := EpisodeRec.new(nextEpisodeId, bar_index, BJState.OBSERVATION, na, na, na, na, na, na, na, 0, na, na, na, false, true, na, false, false)
+        array.push(episodes, cur)
+        candCeiling := na
+        candFloor := na
+        ceilTests := 0
+        lastPullDepth := na
+        pullShrink := false
+        lastCeilBar := na
+        lowSinceTest := na
+        // Failure is a hard episode boundary. Do not reuse the failed
+        // episode's old pulses when searching for the next cluster.
+        array.clear(pulseBars)
+        lastPulseBar := na
+        lastPulseTime := na
+        hasEpoch := false
+        epochActive := false
+        prevCommittedState := failureTransition ? BJState.FAILURE : BJState.RESET
+    else
+        cur.state := newState
+        array.set(episodes, array.size(episodes) - 1, cur)
+        prevCommittedState := committedBefore
+
+// ---- transition flags (from committed prev state — no [] on UDT fields) -----
+BJState stNow  = cur.state
+BJState stPrev = prevCommittedState
+bool armedNow  = confirmed and stNow == BJState.ARMED           and stPrev != BJState.ARMED
+bool rearmNow  = confirmed and stNow == BJState.ARMED_ROTATION  and stPrev != BJState.ARMED_ROTATION
+bool nearNow   = confirmed and stNow == BJState.NEAR_IGNITION   and stPrev != BJState.NEAR_IGNITION
+bool firstLive = confirmed and stNow == BJState.LIVE_IGNITION   and stPrev != BJState.LIVE_IGNITION
+bool failNow   = confirmed and failureTransition
+bool proxyResetNow = confirmed and proxyResetTransition
+bool secondNow = confirmed and cur.secondaryCount > 0 and cur.lastSecondaryBar == bar_index
+bool stateChanged = armedNow or rearmNow or nearNow or firstLive or failNow or proxyResetNow or (confirmed and stNow != stPrev)
+
+// ============================================================================
+// 11. R7 PARALLEL DISCOVERY — six raw families, 24+24 windows
+//     (DISCOVERY_FAMILY_DEFINITION_ID = R5_EXACT_RELATIONAL_V1)
+//     WATCH only · parallel · non-actionable · no hidden Canonical gates.
+// ============================================================================
+
+int  W     = 24
+bool winOK = bar_index >= 2 * W + 1
+
+float wHighMaxPrev = ta.highest(high[W], W)
+float qvMaxPrev    = ta.highest(quoteProxy[1], W)
+float volMaxPrev   = ta.highest(volume[1], W)
+
+// F1 PROGRESSIVE_OI_BUILD — verified OI required
+bool f1 = false
+if winOK and oiAvail
+    int ups = 0
+    int dns = 0
+    for k = 0 to W - 1
+        if not na(oiRaw[k]) and not na(oiRaw[k+1])
+            ups += oiRaw[k] > oiRaw[k+1] ? 1 : 0
+            dns += oiRaw[k] < oiRaw[k+1] ? 1 : 0
+    f1 := oiRaw > oiRaw[W] and ups > dns and close >= close[W]
+
+// F2 SELL_ABSORPTION_SHORT_INVENTORY — needs Global L/S + Taker → UNAVAILABLE in Pine (disclosed, not fabricated)
+// F3 SPOT_LED_STEALTH_ACCUMULATION — needs Spot Trades + Top layers → UNAVAILABLE in Pine (disclosed)
+bool f2 = false
+bool f3 = false
+
+// F4 PRICE_LED_OI_LAGGING_SQUEEZE — price + verified OI
+bool f4 = winOK and oiAvail and close > close[W] and oiRaw <= oiRaw[W] and close > wHighMaxPrev
+
+// F5 POST_WASHOUT_RECLAIM — price only
+int  llOff = ta.lowestbars(low, W)
+bool f5 = winOK and llOff > 0 and llOff < W - 1 and close > close[llOff + 1]
+
+// F6 SUDDEN_IGNITION_DISCONTINUITY — price + native volume leg
+bool f6 = winOK and close > ta.highest(high[1], W) and volume > volMaxPrev
+
+var bool f1Was = false
+var bool f4Was = false
+var bool f5Was = false
+var bool f6Was = false
+bool f1New = confirmed and f1 and not f1Was
+bool f4New = confirmed and f4 and not f4Was
+bool f5New = confirmed and f5 and not f5Was
+bool f6New = confirmed and f6 and not f6Was
+if confirmed
+    f1Was := f1
+    f4Was := f4
+    f5Was := f5
+    f6Was := f6
+
+// N1/N2 Tribunal families — EXACT needs positioning/taker (UNOBSERVED in Pine).
+// Clearly-labelled PRICE-ONLY PROXIES; never promoted to EXACT (§0.14 audits).
+bool  quietExec = baseReady and volX < 1.0
+float rngNow24  = ta.highest(high, W) - ta.lowest(low, W)
+bool  compress  = baseReady and rngNow24 < baseRng * W * 0.9
+bool  n1Proxy   = compress and quietExec and retentionOK                                  // QUIET_COMPRESSION_PROXY
+bool  n2Proxy   = epochActive and retentionOK and pulsesA >= 1 and stNow == BJState.ARMED_ROTATION  // SELL_RECLAIM_PRICE_PROXY
+
+// ============================================================================
+// 12. NO_CHASE (P59) — entry-location warning; NEVER erases structural state
+// ============================================================================
+
+bool noChase = not na(cur.acceptedBase) and (close - cur.acceptedBase) > i_noChaseAtr * atr14 and retentionOK
+
+// ============================================================================
+// 13. VALIDATION TIER (honesty gate, plan §1)
+// ============================================================================
+
+BJTier tier = not baseReady ? BJTier.INSUFFICIENT : is15m and oiAvail ? BJTier.CORE_PARTIAL : BJTier.STRUCTURAL_PROXY
+string missingFam = (oiAvail ? "" : "OI,") + "TRADES,TAKER,GLOBAL_LS,TOP_ACCOUNTS_LS,TOP_POSITIONS_LS" + (spotAvail ? "" : ",SPOT")
+
+// ============================================================================
+// 14. DRAWING — pooled, capped, history-preserving (plan §4/§15)
+// ============================================================================
+
+var array<label> lblPool = array.new<label>()
+f_lbl(label l) =>
+    array.push(lblPool, l)
+    if array.size(lblPool) > i_histEvents
+        label.delete(array.shift(lblPool))
+
+bool showAn = i_mode != BJUi.CLEAN
+
+var line ceilLn  = na
+var line contLn  = na
+var line floorLn = na
+var line preAnchorLn = na
+var line lowAnchorLn = na
+// Time-based coordinates preserve the ORIGINAL event anchors at any age.
+int rightTime10 = time + 10 * timeframe.in_seconds() * 1000
+int rightTime5  = time + 5 * timeframe.in_seconds() * 1000
+if barstate.islast
+    if i_showZones and not na(cur.frozenCeiling) and not na(cur.armedTime)
+        if na(ceilLn)
+            ceilLn := line.new(cur.armedTime, cur.frozenCeiling, rightTime10, cur.frozenCeiling, xloc = xloc.bar_time, color = color.yellow, width = 2)
+        else
+            line.set_xy1(ceilLn, cur.armedTime, cur.frozenCeiling)
+            line.set_xy2(ceilLn, rightTime10, cur.frozenCeiling)
+    else if not na(ceilLn)
+        line.delete(ceilLn)
+        ceilLn := na
+    if i_showZones and not na(cur.contCeiling) and not na(cur.firstTriggerTime)
+        if na(contLn)
+            contLn := line.new(cur.firstTriggerTime, cur.contCeiling, rightTime10, cur.contCeiling, xloc = xloc.bar_time, color = color.orange, style = line.style_dashed, width = 1)
+        else
+            line.set_xy1(contLn, cur.firstTriggerTime, cur.contCeiling)
+            line.set_xy2(contLn, rightTime10, cur.contCeiling)
+    else if not na(contLn)
+        line.delete(contLn)
+        contLn := na
+    if i_showZones and not na(cur.protectedFloor) and not na(cur.armedTime)
+        if na(floorLn)
+            floorLn := line.new(cur.armedTime, cur.protectedFloor, rightTime10, cur.protectedFloor, xloc = xloc.bar_time, color = color.red, width = 2)
+        else
+            line.set_xy1(floorLn, cur.armedTime, cur.protectedFloor)
+            line.set_xy2(floorLn, rightTime10, cur.protectedFloor)
+    else if not na(floorLn)
+        line.delete(floorLn)
+        floorLn := na
+
+var box baseZone = na
+if barstate.islast
+    // Cooling is an execution event, NOT deletion of the price base.
+    if i_showZones and hasEpoch
+        EpochRec e = array.last(epochs)
+        float zoneA = e.preClose + i_retainTolAtr * atr14
+        float zoneB = e.clusterLow - 0.25 * atr14
+        float zt = math.max(zoneA, zoneB)
+        float zb = math.min(zoneA, zoneB)
+        if na(baseZone)
+            baseZone := box.new(e.firstPulseTime, zt, rightTime5, zb, xloc = xloc.bar_time, bgcolor = color.new(color.red, 88), border_color = color.new(color.red, 40))
+        else
+            box.set_lefttop(baseZone, e.firstPulseTime, zt)
+            box.set_rightbottom(baseZone, rightTime5, zb)
+    else if not na(baseZone)
+        box.delete(baseZone)
+        baseZone := na
+    if i_auditAnchors and hasEpoch
+        EpochRec e = array.last(epochs)
+        if na(preAnchorLn)
+            preAnchorLn := line.new(e.firstPulseTime, e.preClose, rightTime10, e.preClose, xloc = xloc.bar_time, color = color.teal, style = line.style_dotted, width = 1)
+        else
+            line.set_xy1(preAnchorLn, e.firstPulseTime, e.preClose)
+            line.set_xy2(preAnchorLn, rightTime10, e.preClose)
+        if na(lowAnchorLn)
+            lowAnchorLn := line.new(e.firstPulseTime, e.clusterLow, rightTime10, e.clusterLow, xloc = xloc.bar_time, color = color.maroon, style = line.style_dotted, width = 1)
+        else
+            line.set_xy1(lowAnchorLn, e.firstPulseTime, e.clusterLow)
+            line.set_xy2(lowAnchorLn, rightTime10, e.clusterLow)
+    else
+        if not na(preAnchorLn)
+            line.delete(preAnchorLn)
+            preAnchorLn := na
+        if not na(lowAnchorLn)
+            line.delete(lowAnchorLn)
+            lowAnchorLn := na
+
+if firstLive
+    f_lbl(label.new(bar_index, low, "① LIVE", yloc = yloc.belowbar, color = color.new(color.green, 0), textcolor = color.white, style = label.style_label_up))
+if secondNow
+    f_lbl(label.new(bar_index, low, str.tostring(cur.secondaryCount + 1) + "·2nd", yloc = yloc.belowbar, color = color.new(color.lime, 20), textcolor = color.white, style = label.style_label_up))
+if nearNow and showAn
+    f_lbl(label.new(bar_index, high, "NEAR", yloc = yloc.abovebar, color = color.new(color.blue, 15), textcolor = color.white, style = label.style_label_down))
+if armedNow and showAn
+    f_lbl(label.new(bar_index, low, "ARMED", yloc = yloc.belowbar, color = color.new(color.orange, 25), textcolor = color.white, style = label.style_label_up))
+if rearmNow
+    f_lbl(label.new(bar_index, low, "REARM", yloc = yloc.belowbar, color = color.new(color.purple, 15), textcolor = color.white, style = label.style_label_up))
+if failNow
+    f_lbl(label.new(bar_index, high, "✖ FAILURE", yloc = yloc.abovebar, color = color.new(color.red, 0), textcolor = color.white, style = label.style_label_down))
+if proxyResetNow
+    f_lbl(label.new(bar_index, high, "STRUCT RESET · PRICE ONLY", yloc = yloc.abovebar, color = color.new(color.orange, 0), textcolor = color.white, style = label.style_label_down))
+if confirmed and isPulse and i_showPulses and showAn
+    f_lbl(label.new(bar_index, low, "·", yloc = yloc.belowbar, color = color.new(color.gray, 100), textcolor = color.gray, style = label.style_label_up, size = size.tiny))
+if i_showWatch and showAn
+    if f1New
+        f_lbl(label.new(bar_index, high, "W·OI+", yloc = yloc.abovebar, color = color.new(color.aqua, 70), textcolor = color.aqua, style = label.style_label_down, size = size.tiny))
+    if f4New
+        f_lbl(label.new(bar_index, high, "W·P-led", yloc = yloc.abovebar, color = color.new(color.aqua, 70), textcolor = color.aqua, style = label.style_label_down, size = size.tiny))
+    if f5New
+        f_lbl(label.new(bar_index, low, "W·Rcl", yloc = yloc.belowbar, color = color.new(color.aqua, 70), textcolor = color.aqua, style = label.style_label_up, size = size.tiny))
+    if f6New
+        f_lbl(label.new(bar_index, high, "W·Ign?", yloc = yloc.abovebar, color = color.new(color.yellow, 50), textcolor = color.black, style = label.style_label_down, size = size.tiny))
+
+// ============================================================================
+// 15. ALERTS — one per immutable transition identity (§1.1.9/§7.1)
+// ============================================================================
+
+f_fire(string key, string msg) =>
+    if not map.contains(alertedKeys, key)
+        map.put(alertedKeys, key, true)
+        alert(msg, alert.freq_once_per_bar_close)
+
+if firstLive
+    f_fire("FIRST_LIVE|" + str.tostring(cur.id) + "|" + str.tostring(time),
+           '{"system":"BLACK_JOHN_R7","event":"FIRST_LIVE","symbol":"' + syminfo.ticker + '","tf":"' + timeframe.period + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '","ceiling":' + str.tostring(cur.frozenCeiling, format.mintick) + ',"missing":"' + missingFam + '"}')
+if secondNow
+    f_fire("SECONDARY|" + str.tostring(cur.id) + "|" + str.tostring(cur.secondaryCount) + "|" + str.tostring(time),
+           '{"system":"BLACK_JOHN_R7","event":"SECONDARY_TRIGGER","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"ordinal":' + str.tostring(cur.secondaryCount) + ',"tier":"' + str.tostring(tier) + '"}')
+if nearNow
+    f_fire("NEAR|" + str.tostring(cur.id) + "|" + str.tostring(nextEpochId),
+           '{"system":"BLACK_JOHN_R7","event":"NEAR_IGNITION","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '"}')
+if armedNow
+    f_fire("ARMED|" + str.tostring(cur.id) + "|" + str.tostring(nextEpochId),
+           '{"system":"BLACK_JOHN_R7","event":"ARMED","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '"}')
+if rearmNow
+    f_fire("REARM|" + str.tostring(cur.id) + "|" + str.tostring(nextEpochId) + "|" + str.tostring(time),
+           '{"system":"BLACK_JOHN_R7","event":"REARM","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(cur.id) + ',"epoch":' + str.tostring(nextEpochId) + ',"tier":"' + str.tostring(tier) + '"}')
+if failNow
+    f_fire("FAILURE|" + str.tostring(failedEpisodeId),
+           '{"system":"BLACK_JOHN_R7","event":"FAILURE","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(failedEpisodeId) + '}')
+if proxyResetNow
+    f_fire("PRICE_RESET|" + str.tostring(proxyResetEpisodeId),
+           '{"system":"BLACK_JOHN_R7","event":"PRICE_ONLY_STRUCTURAL_RESET_PROXY","symbol":"' + syminfo.ticker + '","episode":' + str.tostring(proxyResetEpisodeId) + ',"missing":"OI"}')
+if f1New or f4New or f5New or f6New
+    f_fire("DISCOVERY|" + str.tostring(bar_index),
+           '{"system":"BLACK_JOHN_R7","event":"DISCOVERY_WATCH","symbol":"' + syminfo.ticker + '","families":"' + (f1New ? "OI_BUILD," : "") + (f4New ? "PRICE_LED," : "") + (f5New ? "RECLAIM," : "") + (f6New ? "DISCONT" : "") + '","tier":"' + str.tostring(tier) + '"}')
+
+// ============================================================================
+// 16. STATUS PANEL (plan §4.1) — reasons-for + missing-for-upgrade
+// ============================================================================
+
+var table panel = table.new(position.top_right, 2, 24, bgcolor = color.new(color.black, 25), border_width = 1, border_color = color.new(color.gray, 60))
+
+f_row(int r, string k, string v, color vc) =>
+    table.cell(panel, 0, r, k, text_color = color.gray)
+    table.cell(panel, 1, r, v, text_color = vc)
+
+if i_showPanel and barstate.islast
+    color tierCol = tier == BJTier.CORE_PARTIAL ? color.yellow : tier == BJTier.STRUCTURAL_PROXY ? color.orange : color.gray
+    table.cell(panel, 0, 0, "BJ-R7 · " + syminfo.ticker, text_color = color.white, text_formatting = text.format_bold)
+    table.cell(panel, 1, 0, str.tostring(tier), text_color = tierCol, text_formatting = text.format_bold)
+    f_row(1,  "Op mode",         opMode, color.white)
+    f_row(2,  "State",           str.tostring(stNow), color.aqua)
+    f_row(3,  "Episode/Epoch",   str.tostring(cur.id) + " / " + str.tostring(nextEpochId) + (epochActive ? " active" : " cooled"), color.white)
+    f_row(4,  "OI path",         str.tostring(oiPath), oiAvail ? color.white : color.gray)
+    f_row(5,  "Frozen ceiling",  na(cur.frozenCeiling)  ? "—" : str.tostring(cur.frozenCeiling, format.mintick),  color.yellow)
+    f_row(6,  "Cont. ceiling",   na(cur.contCeiling)    ? "—" : str.tostring(cur.contCeiling, format.mintick),    color.orange)
+    f_row(7,  "Protected floor", na(cur.protectedFloor) ? "—" : str.tostring(cur.protectedFloor, format.mintick), color.red)
+    f_row(8,  "Accepted base",   na(cur.acceptedBase)   ? "—" : str.tostring(cur.acceptedBase, format.mintick),   color.teal)
+    f_row(9,  "First trigger",   na(cur.firstTriggerTime) ? "—" : str.format_time(cur.firstTriggerTime, "yyyy-MM-dd HH:mm", "UTC"), color.lime)
+    f_row(10, "2nd triggers",    str.tostring(cur.secondaryCount), color.white)
+    f_row(11, "Pulses 5/10/20/40", str.tostring(pulses5) + "/" + str.tostring(pulses10) + "/" + str.tostring(pulses20) + "/" + str.tostring(pulses40), color.white)
+    f_row(12, "Ceil tests",      str.tostring(ceilTests) + (pullShrink ? " (PB shrinking)" : ""), color.white)
+    f_row(13, "R7 families",     (f1 ? "OI+ " : "") + (f4 ? "P-led " : "") + (f5 ? "Rcl " : "") + (f6 ? "Ign? " : "") + "| F2/F3 UNAVAIL", color.aqua)
+    f_row(14, "N1/N2 proxy",     (n1Proxy ? "QUIET_COMPR_PROXY " : "") + (n2Proxy ? "SELL_RECLAIM_PROXY" : ""), color.silver)
+    f_row(15, "NO_CHASE",        noChase ? "YES — poor entry asymmetry (structure intact)" : "no", noChase ? color.orange : color.gray)
+    f_row(16, "Why valid",       (retentionOK ? "retention✓ " : "") + (oiAvail ? (oiCoherent ? "oi-coherent✓ " : "oi-fail ") : "oi UNOBSERVED ") + (pulsesB >= 3 ? "exec✓" : ""), color.lime)
+    f_row(17, "Missing→EXACT",   missingFam, color.red)
+    f_row(18, "Profile",         "MP base" + str.tostring(i_baseLen) + " ×" + str.tostring(i_pulseVolMult) + "/×" + str.tostring(i_pulseRngMult), color.gray)
+    f_row(19, "Method",          is15m ? "R7-derived | skill parity UNVERIFIED" : "R7-derived chart-TF PROXY", color.gray)
+    f_row(20, "Invalidation",    not hasEpoch ? "no active base" : not na(cur.baseLostBar) ? (cur.failedReclaimSeen ? "reclaim FAILED | " : "base LOST | ") + (cur.oiFailureSeen ? "OI drop seen" : oiAvail ? "OI drop not seen" : "OI missing") : "base retained / monitoring", color.gray)
+    f_row(21, "Chart/Spot",      chartSymbol + " | " + (not is15m ? "NON-15M PROXY " : "") + (not i_useSpot ? "Spot off" : spotAvail ? "Spot OK" : "Spot unavailable"), color.gray)
+    f_row(22, "Measured pre-close", hasEpoch ? str.tostring(array.last(epochs).preClose, format.mintick) : "—", color.teal)
+    f_row(23, "Measured cluster low", hasEpoch ? str.tostring(array.last(epochs).clusterLow, format.mintick) : "—", color.maroon)
+
+// ============================================================================
+// 17. FORENSIC LOGGING (v6 log.*) — committed transitions only
+// ============================================================================
+
+if i_mode == BJUi.FORENSIC and stateChanged and confirmed
+    log.info("BJ-R7 {0}→{1} ep{2} epoch{3} ret={4} oiCoh={5} pulsesB={6} tier={7}",
+         str.tostring(stPrev), str.tostring(stNow), cur.id, nextEpochId, retentionOK, oiCoherent, pulsesB, str.tostring(tier))
