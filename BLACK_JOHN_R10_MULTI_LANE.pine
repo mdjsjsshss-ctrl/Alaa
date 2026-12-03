@@ -22,6 +22,15 @@
 //   R10.9 Acceptance split (BJ-004): PriceAcceptanceCount / CleanAcceptanceCount /
 //         AcceptanceConflictCount; ACCEPT requires a clean count. NO CHASE (BJ-007) is a
 //         risk lane disclosed with CONT, not a structural veto.
+//   R10.m Feature merge (see docs/r10_plan/R10_FEATURE_MERGE_MATRIX.md): research
+//         lanes merged from the repository lineage — v7.1 CFE (ceiling CSI verdict
+//         ladder, closed-break rejection counter, directional F2 probes,
+//         HIGHER_BASE/LOWER_CEILING sequence tags, score10 fingerprint with
+//         missing-evidence exclusion, chaseMaxExt), R7.2 SRR (frozen research plan
+//         with monotonic lifecycle, statistical respect levels; both default OFF),
+//         and the R7 stop-level projection. All merged lanes are display/JSON
+//         research only: nothing gates, promotes, or vetoes the canonical engine.
+//         Plot budget after merge: 63/64.
 // R8.7: presentation and research-watch repair. Primary decision engine unchanged.
 // R8.7: precise prices; visible local WATCH on both profiles; time-normalized research windows. No predictive promotion.
 // Same working derivatives requests as R8.4; closed-bar decisions on 5m/15m.
@@ -149,6 +158,24 @@ bool i_showEvents = input.bool(true, "Event labels", group = G_UI)
 int i_histEvents  = input.int(15, "Max historical markers kept", minval = 5, maxval = 40, group = G_UI)
 bool i_minorMarks = input.bool(false, "Minor loss / reclaim labels in CLEAN mode", group=G_UI, tooltip="Loss and reclaim decisions are still recorded and alerted. This only changes chart labels.")
 bool i_alertJson  = input.bool(true, "Unified JSON alert (per closed bar event)", group = G_UI)
+
+// R10.m — merged research lanes (features from v7.1 CFE, R7.2 SRR, R8.3, and
+// the stop-level R7 variant; see docs/r10_plan/R10_FEATURE_MERGE_MATRIX.md).
+// Every lane is research/display only: nothing here gates, promotes, or vetoes
+// the canonical engine. Default OFF for anything that draws new objects.
+string G_MERGE = "⑥ Merged research lanes (v7.1 / R7.2 lineage)"
+bool  i_mergeProbes = input.bool(true,  "Directional probes + break rejections (v7.1)", group = G_MERGE)
+bool  i_mergeCsi    = input.bool(true,  "Ceiling CSI verdict ladder (v7.1)", group = G_MERGE)
+bool  i_mergeScore  = input.bool(true,  "Fingerprint grade, missing evidence excluded (v7.1)", group = G_MERGE)
+bool  i_mergePlan   = input.bool(false, "Research plan + stop projection (R7.2, default OFF)", group = G_MERGE, tooltip = "Freezes entry/stop/R1/R2 at ACCEPT; monotonic lifecycle PENDING→ACTIVE→STOP/T2/EXPIRED; stopped plans are never revived. Research overlay only.")
+bool  i_mergeStat   = input.bool(false, "Statistical respect levels (R7.2, default OFF)", group = G_MERGE, tooltip = "Confirmed pivots scored by touches/bounces/breaks. Research only — never feeds the canon.")
+float i_planStopAtr = input.float(0.25, "Plan stop margin ×ATR", minval = 0.05, step = 0.05, group = G_MERGE)
+int   i_planHoldMin = input.int(720, "Plan pending expiry (MINUTES)", minval = 60, maxval = 2880, group = G_MERGE)
+int   i_statMaxShown = input.int(4, "Respect levels drawn (max)", minval = 1, maxval = 6, group = G_MERGE)
+float i_statTouchAtr = input.float(0.25, "Respect touch tolerance ×ATR", minval = 0.05, step = 0.05, group = G_MERGE)
+float i_statBreakAtr = input.float(0.15, "Respect break threshold ×ATR", minval = 0.05, step = 0.05, group = G_MERGE)
+float i_statBounceAtr = input.float(1.0, "Respect bounce confirmation ×ATR", minval = 0.3, step = 0.1, group = G_MERGE)
+int   i_statCooldown = input.int(6, "Respect touch cooldown (bars)", minval = 1, maxval = 20, group = G_MERGE)
 
 // 3. RUNTIME ENVIRONMENT GATE
 if not chart.is_standard and barstate.isfirst
@@ -617,6 +644,38 @@ var bool oiSupport = false
 var bool fundingRisk = false
 var bool squeezeContext = false
 var int lastDecisionTime = na
+
+// R10.m merged-lane state (assigned inside the confirmed-bar engine; display
+// and JSON only). Csi ladder: 2 WEAKENED | 1 INTACT | 0 HARDENED | -1 REJECTED.
+var int   mProbesUp = 0
+var int   mProbesDn = 0
+var int   mRejects = 0
+var int   mWeakRun = 0
+var int   mBreakPend = na
+var float mMaxExt = na
+var float mLastAccepted = na
+var float mLastCap = na
+var int   mEpTag = na
+int   mCsi = 1
+string mCsiName = "OFF"
+float mScore = na
+string mSeq = ""
+// R7.2 frozen plan lane (research; default OFF).
+var int   pStatus = 0
+var int   pBorn = na
+var float pEntry = na
+var float pStop = na
+var float pR1 = na
+var float pR2 = na
+string planState = ""
+// R7.2 S1 statistical respect store (research; default OFF).
+var array<float> stPrice = array.new_float()
+var array<int>   stSide = array.new_int()
+var array<int>   stTouch = array.new_int()
+var array<int>   stBounce = array.new_int()
+var array<bool>  stBroken = array.new_bool()
+var array<bool>  stWait = array.new_bool()
+var array<int>   stLast = array.new_int()
 
 // Bounded O(1) window counts, clipped at episode/attempt boundaries using
 // cumulative counters and dynamic offsets. No historical pulse rescan.
@@ -1145,6 +1204,147 @@ if process
     // being computed and abandoned.
     risk := lossOpen ? (failedReclaim ? "FAILED RECLAIM" : washout ? "LOSS + WASHOUT" : "BASE LOSS") : positiveConflict ? "DERIV CONFLICT" : riskHigh ? "CROWDING / STALL" : noChase ? "NO CHASE" : squeezeContext ? "LIQ BURST (RAW)" : "—"
     why := positiveConflict ? "CONTRADICTORY RESPONSE" : oiSupport ? "OI + RETENTION" : oiPath == "DELEVER_RETENTION" ? "DELEVER + HOLD" : lsrSupport ? "LSR FALL + RESPONSE" : absorbConfirmed ? "ABSORB RESPONSE" : upPulse ? "UP PULSE" : higherLow ? "HIGHER LOW" : frUsable and frState=="COLD" and (retained or baseHeld) ? "COLD FUNDING + HOLD" : "PRICE STRUCTURE"
+    // 6A-m. R10.m MERGE LAYER (research/display only — never gates the canon).
+    // Sources: v7.1 CFE (probes, break rejections, CSI ladder, sequence tags,
+    // score10 with missing-evidence exclusion, chaseMaxExt), R7.2 SRR (frozen
+    // plan, statistical respect levels), R8.3 (feeds already native).
+    if mEpTag != episode
+        mEpTag := episode
+        mProbesUp := 0
+        mProbesDn := 0
+        mRejects := 0
+        mWeakRun := 0
+        mBreakPend := na
+        mMaxExt := na
+    if i_mergeProbes and not na(testCap)
+        if upPulse and close > testCap
+            mProbesUp += 1
+        if downPulse and not na(refBase) and close < refBase
+            mProbesDn += 1
+        if close > testCap + i_breakMarginAtr*atrPrior
+            mBreakPend := bar_index
+        else if not na(mBreakPend) and bar_index - mBreakPend <= acceptN and close < testCap - 0.25*atrPrior
+            mRejects += 1
+            mBreakPend := na
+        else if not na(mBreakPend) and bar_index - mBreakPend > acceptN
+            mBreakPend := na
+    // Ceiling verdict ladder (v7.1 [R-14] semantics, one weak response does
+    // not jump INTACT→WEAKENED): a present closed-break rejection hardens the
+    // level; two consecutive deep-response failures weaken it; enough tests
+    // with zero weakness means the level rejected price.
+    bool mWeakNow = not inZone and not na(lastDepth) and lastDepth >= 1.0 and not shrink
+    mWeakRun := mWeakNow ? mWeakRun + 1 : 0
+    mCsi := not i_mergeCsi or na(testCap) ? 1 : mRejects >= 1 ? 0 : mWeakRun >= 2 ? 2 : pressureTests >= i_ceilMinTests and mWeakRun == 0 ? -1 : 1
+    mCsiName := not i_mergeCsi ? "OFF" : mCsi == 2 ? "WEAKENED" : mCsi == 0 ? "HARDENED" : mCsi == -1 ? "REJECTED" : "INTACT"
+    if live and not na(extension) and (na(mMaxExt) or extension > mMaxExt)
+        mMaxExt := extension
+    mSeq := ""
+    if event == "ACCEPT" and not na(accepted)
+        if not na(mLastAccepted) and accepted > mLastAccepted
+            mSeq := "HIGHER_BASE"
+        mLastAccepted := accepted
+    if event == "ARMED" and not na(cap)
+        if not na(mLastCap) and cap < mLastCap
+            mSeq := mSeq == "" ? "LOWER_CEILING" : mSeq + "+LOWER_CEILING"
+        mLastCap := cap
+    // Fingerprint grade (v7.1 [R-06]): unavailable evidence shrinks the
+    // denominator; it is never assumed present.
+    float mW = 2.0 + 1.0 + 1.0
+    float mS = (retained ? 2.0 : 0.0) + (baseHeld ? 1.0 : 0.0) + (renewed ? 1.0 : 0.0)
+    if oiKnown
+        mW += 3.0
+        mS += oiSupport ? 3.0 : 0.0
+    if pressureTests >= 1
+        mW += 2.0
+        mS += shrink ? 2.0 : 0.0
+    if lsrUsable
+        mW += 1.0
+        mS += lsrSupport ? 1.0 : 0.0
+    mScore := i_mergeScore and mW > 0 ? 100.0*mS/mW : na
+    // R7.2 frozen plan lane: plans freeze at birth, lifecycle is monotonic,
+    // and a stopped plan is never revived.
+    planState := ""
+    if i_mergePlan and acceptedOnce and not acceptedOnce[1] and not na(accepted)
+        pStatus := 1
+        pBorn := bar_index
+        pEntry := accepted
+        pStop := accepted - i_planStopAtr*atrPrior
+        float pRisk = pEntry - pStop
+        pR1 := pEntry + pRisk
+        pR2 := pEntry + 2.0*pRisk
+    if pStatus == 1 and bar_index - pBorn > f_minToBars(i_planHoldMin)
+        pStatus := 5
+    if pStatus == 1 and close > pEntry
+        pStatus := 2
+    if pStatus == 2
+        if low <= pStop
+            pStatus := 3
+        else if high >= pR2
+            pStatus := 4
+    planState := pStatus == 0 ? "NONE" : pStatus == 1 ? "PENDING" : pStatus == 2 ? "ACTIVE" : pStatus == 3 ? "STOP" : pStatus == 4 ? "T2" : "EXPIRED"
+    // R7.2 S1 statistical respect store: pivots enter with a volatility-linked
+    // tolerance; near pivots MERGE (v7.1 f_zoneMerge pattern); touches,
+    // bounces, and breaks are counted causally with a cooldown.
+    if i_mergeStat and (not na(pLo) or not na(pHi))
+        float mTol = 0.5*atrPrior
+        if not na(pLo)
+            bool mergedL = false
+            if array.size(stPrice) > 0
+                for j = 0 to array.size(stPrice)-1
+                    if not mergedL and not array.get(stBroken,j) and array.get(stSide,j) == 1 and math.abs(array.get(stPrice,j)-pLo) <= mTol
+                        array.set(stPrice,j,(array.get(stPrice,j)+pLo)/2.0)
+                        mergedL := true
+            if not mergedL
+                array.push(stPrice,pLo)
+                array.push(stSide,1)
+                array.push(stTouch,0)
+                array.push(stBounce,0)
+                array.push(stBroken,false)
+                array.push(stWait,false)
+                array.push(stLast,na)
+        if not na(pHi)
+            bool mergedH = false
+            if array.size(stPrice) > 0
+                for j = 0 to array.size(stPrice)-1
+                    if not mergedH and not array.get(stBroken,j) and array.get(stSide,j) == -1 and math.abs(array.get(stPrice,j)-pHi) <= mTol
+                        array.set(stPrice,j,(array.get(stPrice,j)+pHi)/2.0)
+                        mergedH := true
+            if not mergedH
+                array.push(stPrice,pHi)
+                array.push(stSide,-1)
+                array.push(stTouch,0)
+                array.push(stBounce,0)
+                array.push(stBroken,false)
+                array.push(stWait,false)
+                array.push(stLast,na)
+        if array.size(stPrice) > 24
+            array.remove(stPrice,0)
+            array.remove(stSide,0)
+            array.remove(stTouch,0)
+            array.remove(stBounce,0)
+            array.remove(stBroken,0)
+            array.remove(stWait,0)
+            array.remove(stLast,0)
+        for j = 0 to array.size(stPrice)-1
+            if not array.get(stBroken,j)
+                float sp = array.get(stPrice,j)
+                int ss = array.get(stSide,j)
+                bool sbrk = ss == 1 ? close < sp - i_statBreakAtr*atrPrior : close > sp + i_statBreakAtr*atrPrior
+                if sbrk
+                    array.set(stBroken,j,true)
+                else
+                    int sl = array.get(stLast,j)
+                    bool tch = low <= sp + i_statTouchAtr*atrPrior and high >= sp - i_statTouchAtr*atrPrior
+                    if tch and (na(sl) or bar_index - sl >= i_statCooldown)
+                        array.set(stTouch,j,array.get(stTouch,j)+1)
+                        array.set(stLast,j,bar_index)
+                        array.set(stWait,j,true)
+                    else if not na(sl) and bar_index - sl > 12
+                        array.set(stWait,j,false)
+                    bool bnc = ss == 1 ? close >= sp + i_statBounceAtr*atrPrior : close <= sp - i_statBounceAtr*atrPrior
+                    if bnc and array.get(stWait,j) and not na(sl) and bar_index - sl <= 12
+                        array.set(stBounce,j,array.get(stBounce,j)+1)
+                        array.set(stWait,j,false)
     if event != ""
         lastEvent := event
         lastEventBar := bar_index
@@ -1308,6 +1508,10 @@ var line lLoss = na
 var line lEpochPre = na
 var line lEpochLow = na
 var line lOriginal = na
+var line lPlanEntry = na
+var line lPlanStop = na
+var line lPlanR1 = na
+var line lPlanR2 = na
 // Local exploratory levels are active-only. Retired primary levels remain archived.
 f_localLine(line old, float level, color col, string sty, int startT, bool visible) =>
     line next = old
@@ -1350,6 +1554,60 @@ if process
     bool showEpoch = i_showZones and i_mode!=BJUi.CLEAN and not failed and not lost and (burst or not na(archPre))
     lEpochPre := f_segment(lEpochPre,drawEpochPre,color.new(color.aqua,45),line.style_dotted,1,showEpoch)
     lEpochLow := f_segment(lEpochLow,drawEpochLow,color.new(color.purple,45),line.style_dotted,1,showEpoch)
+    // R10.m — R7.2 frozen plan lines (research; default OFF). Fixed levels,
+    // drawn only while the plan is PENDING/ACTIVE; lifecycle is monotonic.
+    bool drawPlan = i_mergePlan and pStatus >= 1 and pStatus <= 4
+    lPlanEntry := f_segment(lPlanEntry,pEntry,color.new(color.green,30),line.style_dotted,1,drawPlan)
+    lPlanStop := f_segment(lPlanStop,pStop,color.new(color.red,30),line.style_dotted,1,drawPlan)
+    lPlanR1 := f_segment(lPlanR1,pR1,color.new(color.teal,45),line.style_dotted,1,drawPlan)
+    lPlanR2 := f_segment(lPlanR2,pR2,color.new(color.teal,45),line.style_dotted,1,drawPlan)
+
+    // R10.d1 — Structural zone rendering (box layer; does NOT consume plot budget).
+    // Prep/compression zone: candidate base-to-cap while forming; retired to gray
+    // history when the campaign promotes, expires, or fails. Levels are fixed at
+    // creation; only the right edge advances on confirmed bars (no repaint of
+    // historical zones).
+    var array<box> zoneHist = array.new<box>()
+    f_retireZone(box b) =>
+        if not na(b)
+            box.set_bgcolor(b, color.new(color.gray, 90))
+            box.set_border_color(b, color.new(color.gray, 70))
+            box.set_border_style(b, line.style_dotted)
+            array.push(zoneHist, b)
+            if array.size(zoneHist) > 14
+                box.delete(array.shift(zoneHist))
+    var box zPrep = na
+    bool wantPrep = i_mode != BJUi.CLEAN and not failed and not lost and not liveNow and not na(candCap) and not na(candFloor) and candCap > candFloor and not na(episodeStart)
+    if wantPrep
+        int zLeft = math.max(nz(episodeStart, bar_index - 1), bar_index - f_minToBars(480))
+        if na(zPrep)
+            zPrep := box.new(zLeft, candCap, bar_index + 1, candFloor, xloc=xloc.bar_index, border_color=color.new(color.yellow, 55), border_style=line.style_dashed, bgcolor=color.new(color.yellow, 92))
+        else
+            box.set_left(zPrep, zLeft)
+            box.set_top(zPrep, candCap)
+            box.set_right(zPrep, bar_index + 1)
+            box.set_bottom(zPrep, candFloor)
+    else if not na(zPrep)
+        f_retireZone(zPrep)
+        zPrep := na
+    // Absorption footprints: confirmed absorption at a base while discovery is open.
+    // Each footprint is a fixed small box at the moment of confirmation.
+    if i_mode != BJUi.CLEAN and not failed and not lost and not liveNow and absorbConfirmed and not na(candFloor)
+        float zBase = not na(floor) ? floor : candFloor
+        box zAbs = box.new(bar_index - f_minToBars(60), zBase + 0.25 * atrPrior, bar_index + 1, zBase - 0.25 * atrPrior, xloc=xloc.bar_index, border_color=color.new(color.purple, 50), bgcolor=color.new(color.purple, 90))
+        array.push(zoneHist, zAbs)
+        if array.size(zoneHist) > 14
+            box.delete(array.shift(zoneHist))
+    // Acceptance seal: fixed box over the acceptance window once ACCEPT confirms.
+    var box zAccept = na
+    bool acceptFired = acceptedOnce and not acceptedOnce[1]
+    if acceptFired and not na(accepted)
+        if not na(zAccept)
+            f_retireZone(zAccept)
+        int aLeft = math.max(nz(firstTrigger, bar_index - 1), bar_index - f_minToBars(480))
+        zAccept := box.new(aLeft, accepted + 0.6 * atrPrior, bar_index + 1, accepted - 0.25 * atrPrior, xloc=xloc.bar_index, border_color=color.new(color.teal, 35), bgcolor=color.new(color.teal, 90))
+    else if not na(zAccept) and not na(accepted)
+        box.set_right(zAccept, bar_index + 1)
 
 // Current levels on price scale only; no history clutter from repeated labels.
 plot(i_showZones and not failed and not lost ? floor : na,"Protected floor",color=color.red,display=display.price_scale,format=format.price,precision=8)
@@ -1383,7 +1641,7 @@ plotchar(i_showAbsorb and i_mode!=BJUi.CLEAN and process and absorbConfirmed,"Ab
 
 // 8. Mobile-first display: 10 short rows, including exact governing price.
 // Avoid long concatenated evidence or missing-family strings in table cells.
-var table panel = table.new(position.bottom_right,2,11,bgcolor=color.new(color.black,10),border_width=0)
+var table panel = table.new(position.bottom_right,2,12,bgcolor=color.new(color.black,10),border_width=0)
 f_row(int r,string k,string v,color c) =>
     table.cell(panel,0,r,k,text_color=color.silver,text_size=size.tiny,text_halign=text.align_left)
     table.cell(panel,1,r,v,text_color=c,text_size=size.tiny,text_halign=text.align_right)
@@ -1412,13 +1670,15 @@ if barstate.islast and i_showPanel
     float nextLevel = lost ? lossAnchor : failed ? na : liveNow ? contCap : nz(cap,candCap)
     string levelKind = lost ? "Reclaim" : liveNow ? "Next cap" : not na(cap) ? "Frozen cap" : "Watch cap"
     f_row(10,levelKind,na(nextLevel)?"—":str.tostring(nextLevel,format.mintick),lost?color.red:color.yellow)
+    // R10.m merged-lane disclosure row (research/display only).
+    f_row(11,"CSI · Score",mCsiName+" · "+(na(mScore)?"—":str.tostring(mScore,"#")),mCsi==2 or mCsi==0?color.orange:color.white)
 
 // 9. Machine-readable output, one alert per committed event.
 f_j(float x) => na(x)?"null":str.tostring(x,"#0.########")
 if process and eventMajor and event!="" and i_alertJson and barstate.isrealtime
     // R10.1/R10.9 (BJ-008/BJ-009): JSON v2 — evidence identity, quality, and
     // freshness travel with every event. Units are DECLARED, never VERIFIED.
-    string payload = '{"system":"BJ_R10","schema":2,"symbol":"'+syminfo.ticker+'","profile":"'+profileName+'","campaignId":"'+syminfo.ticker+'#'+str.tostring(eventEp)+'","event":"'+event+'","time":'+str.tostring(time_close)+',"episode":'+str.tostring(eventEp)+',"attempt":'+str.tostring(attempt)+',"epoch":'+str.tostring(epoch)+',"state":"'+stateShort+'","integrity":"'+integrity+'","readiness":"'+readiness+'","strength":"'+strength+'","continuation":"'+continuation+'","risk":"'+risk+'","reason":"'+why+'","oiPath":"'+oiPath+'","missing":"'+missingFam+'","evidence":{"oi":"'+str.tostring(oiQ)+'","fr":"'+str.tostring(frQ)+'","lsr":"'+str.tostring(lsrQ)+'","oiUnitDeclared":"'+i_oiUnit+'","oiUnitVerified":false,"oiUnitRisk":'+(oiUnitRisk?"true":"false")+',"frAgeMin":'+f_j(frAgeMin)+',"lsrAgeMin":'+f_j(lsrAgeMin)+'},"acceptance":{"priceHolds":'+str.tostring(priceAccept)+',"cleanHolds":'+str.tostring(cleanAccept)+',"conflicts":'+str.tostring(acceptConflicts)+'},"capState":"'+str.tostring(contState)+'","noChase":'+(noChase?"true":"false")+',"entryValid":'+(noChase?"false":"true")+',"washout":'+(washout?"true":"false")+',"quietEpisode":'+(quietEpisode?"true":"false")+',"floor":'+f_j(floor)+',"ceiling":'+f_j(cap)+',"accepted":'+f_j(accepted)+',"continuationCeiling":'+f_j(contCap)+',"eventLevel":'+f_j(eventLevel)+',"firstTrigger":'+f_j(firstTriggerTime)+',"oi1h":'+f_j(oiPct1h)+',"fr":'+f_j(frPct)+',"lsr":'+f_j(lsrLast)+',"htfSlope":'+f_j(htfSlope)+'}'
+    string payload = '{"system":"BJ_R10","schema":2,"symbol":"'+syminfo.ticker+'","profile":"'+profileName+'","campaignId":"'+syminfo.ticker+'#'+str.tostring(eventEp)+'","event":"'+event+'","time":'+str.tostring(time_close)+',"episode":'+str.tostring(eventEp)+',"attempt":'+str.tostring(attempt)+',"epoch":'+str.tostring(epoch)+',"state":"'+stateShort+'","integrity":"'+integrity+'","readiness":"'+readiness+'","strength":"'+strength+'","continuation":"'+continuation+'","risk":"'+risk+'","reason":"'+why+'","oiPath":"'+oiPath+'","missing":"'+missingFam+'","evidence":{"oi":"'+str.tostring(oiQ)+'","fr":"'+str.tostring(frQ)+'","lsr":"'+str.tostring(lsrQ)+'","oiUnitDeclared":"'+i_oiUnit+'","oiUnitVerified":false,"oiUnitRisk":'+(oiUnitRisk?"true":"false")+',"frAgeMin":'+f_j(frAgeMin)+',"lsrAgeMin":'+f_j(lsrAgeMin)+'},"acceptance":{"priceHolds":'+str.tostring(priceAccept)+',"cleanHolds":'+str.tostring(cleanAccept)+',"conflicts":'+str.tostring(acceptConflicts)+'},"capState":"'+str.tostring(contState)+'","noChase":'+(noChase?"true":"false")+',"entryValid":'+(noChase?"false":"true")+',"washout":'+(washout?"true":"false")+',"quietEpisode":'+(quietEpisode?"true":"false")+',"merge":{"csi":"'+mCsiName+'","score":'+f_j(mScore)+',"upProbes":'+str.tostring(mProbesUp)+',"dnProbes":'+str.tostring(mProbesDn)+',"breakRejects":'+str.tostring(mRejects)+',"seq":"'+mSeq+'","chaseMaxExt":'+f_j(mMaxExt)+',"plan":"'+planState+'","frState":"'+frState+'"},"floor":'+f_j(floor)+',"ceiling":'+f_j(cap)+',"accepted":'+f_j(accepted)+',"continuationCeiling":'+f_j(contCap)+',"eventLevel":'+f_j(eventLevel)+',"firstTrigger":'+f_j(firstTriggerTime)+',"oi1h":'+f_j(oiPct1h)+',"fr":'+f_j(frPct)+',"lsr":'+f_j(lsrLast)+',"htfSlope":'+f_j(htfSlope)+'}'
     alert(payload,alert.freq_once_per_bar_close)
 
 // Data Window: numeric audit channels; text diagnostics optionally logged.
@@ -1479,5 +1739,33 @@ plot(locEnabled?locCap:na,"Local frozen ceiling",display=display.data_window)
 plot(locEnabled?locQuoteX:na,"Local quote proxy x (not true quote)",display=display.data_window)
 plot(delayEnabled?delayStage:na,"Delayed execution WATCH stage",display=display.data_window)
 plot(delayEnabled?delayLevel:na,"Delayed execution WATCH level",display=display.data_window)
+plot(i_mergeCsi?mCsi:na,"Merged CSI verdict (-1..2)",display=display.data_window)
+plot(i_mergeScore?mScore:na,"Merged fingerprint score 0-100",display=display.data_window)
+
+// R10.m — statistical respect levels (research; default OFF). Redrawn only on
+// the last bar from committed state; historical inaccuracy is impossible
+// because these lines never claim confirmation time.
+var array<line> stLines = array.new<line>()
+if i_mergeStat and barstate.islast and array.size(stPrice) > 0
+    if array.size(stLines) > 0
+        for j = 0 to array.size(stLines)-1
+            line.delete(array.get(stLines,j))
+        array.clear(stLines)
+    array<float>  stScore = array.new_float()
+    for j = 0 to array.size(stPrice)-1
+        array.push(stScore,array.get(stBroken,j)?-1.0:100.0*math.min(array.get(stTouch,j),3)/3.0+15.0*math.min(array.get(stBounce,j),3))
+    for k = 1 to i_statMaxShown
+        int best = na
+        float bestV = -1.0
+        for j = 0 to array.size(stScore)-1
+            if array.get(stScore,j) > bestV
+                bestV := array.get(stScore,j)
+                best := j
+        if na(best) or bestV <= 0
+            break
+        array.set(stScore,best,-1.0)
+        int ss = array.get(stSide,best)
+        array.push(stLines,line.new(bar_index-1,array.get(stPrice,best),bar_index,array.get(stPrice,best),xloc=xloc.bar_index,extend=extend.right,color=ss==1?color.new(color.lime,55):color.new(color.red,55),style=line.style_dotted,width=1))
+
 if process and i_mode==BJUi.FORENSIC and eventMajor
     log.info("BJ8.6 {0} ep={1} attempt={2} event={3} OI={4} reason={5} archive={6}",stateShort,episode,attempt,event,oiPath,why,archivedReason)

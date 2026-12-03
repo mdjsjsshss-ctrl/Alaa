@@ -1,0 +1,51 @@
+[
+ {
+  "file": "BLACK_JOHN_R10_MULTI_LANE.pine",
+  "lines": 1771,
+  "plot_calls": 61,
+  "plotchar_calls": 2,
+  "plotshape_calls": 0,
+  "plotcandle_calls": 0,
+  "request_security": 11,
+  "request_security_lower_tf": 1,
+  "line_new": 3,
+  "label_new": 2,
+  "box_new": 3,
+  "table_new": 1,
+  "barstate_isconfirmed_uses": 9,
+  "varip_uses": 0,
+  "alert_calls": 2,
+  "alertcondition_calls": 0,
+  "max_lines_declared": 160,
+  "max_labels_declared": 50,
+  "max_boxes_declared": 20,
+  "plot_count_total": 63,
+  "limit_checks": {
+   "plot_count": {
+    "used": 63,
+    "limit": 64,
+    "within": true
+   },
+   "request_security": {
+    "used": 11,
+    "limit": 40,
+    "within": true
+   },
+   "max_lines_count": {
+    "used": 160,
+    "limit": 500,
+    "within": true
+   },
+   "max_labels_count": {
+    "used": 50,
+    "limit": 500,
+    "within": true
+   },
+   "max_boxes_count": {
+    "used": 20,
+    "limit": 500,
+    "within": true
+   }
+  }
+ }
+]
