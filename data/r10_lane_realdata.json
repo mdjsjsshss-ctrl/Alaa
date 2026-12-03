@@ -1,0 +1,241 @@
+{
+ "disclosure": "Offline Python mirror of the R10.m Pine research lanes on real Binance 15m closed candles; NOT TradingView runtime parity and NOT a predictive-performance claim.",
+ "symbols": {
+  "BTCUSDT": {
+   "levels": 307,
+   "levels_touched": 232,
+   "avg_touches": 1.31,
+   "touch_bounce_rate": 0.569,
+   "level_break_rate": 0.915,
+   "break_rejections": 35,
+   "pressure_tests": 21,
+   "csi_distribution": {
+    "2": 306,
+    "1": 5,
+    "0": 3094,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 82,
+    "4": 141,
+    "5": 0
+   }
+  },
+  "ETHUSDT": {
+   "levels": 309,
+   "levels_touched": 212,
+   "avg_touches": 1.27,
+   "touch_bounce_rate": 0.595,
+   "level_break_rate": 0.906,
+   "break_rejections": 31,
+   "pressure_tests": 6,
+   "csi_distribution": {
+    "2": 308,
+    "1": 3,
+    "0": 3094,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 87,
+    "4": 141,
+    "5": 1
+   }
+  },
+  "SOLUSDT": {
+   "levels": 304,
+   "levels_touched": 230,
+   "avg_touches": 1.31,
+   "touch_bounce_rate": 0.552,
+   "level_break_rate": 0.914,
+   "break_rejections": 32,
+   "pressure_tests": 19,
+   "csi_distribution": {
+    "2": 308,
+    "1": 3,
+    "0": 3094,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 89,
+    "4": 141,
+    "5": 1
+   }
+  },
+  "XRPUSDT": {
+   "levels": 288,
+   "levels_touched": 226,
+   "avg_touches": 1.25,
+   "touch_bounce_rate": 0.506,
+   "level_break_rate": 0.906,
+   "break_rejections": 32,
+   "pressure_tests": 30,
+   "csi_distribution": {
+    "2": 250,
+    "1": 6,
+    "0": 3149,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 98,
+    "4": 127,
+    "5": 0
+   }
+  },
+  "DOGEUSDT": {
+   "levels": 304,
+   "levels_touched": 212,
+   "avg_touches": 1.18,
+   "touch_bounce_rate": 0.589,
+   "level_break_rate": 0.928,
+   "break_rejections": 22,
+   "pressure_tests": 15,
+   "csi_distribution": {
+    "2": 261,
+    "1": 4,
+    "0": 3140,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 90,
+    "4": 149,
+    "5": 1
+   }
+  },
+  "ALGOUSDT": {
+   "levels": 319,
+   "levels_touched": 240,
+   "avg_touches": 1.19,
+   "touch_bounce_rate": 0.522,
+   "level_break_rate": 0.934,
+   "break_rejections": 40,
+   "pressure_tests": 30,
+   "csi_distribution": {
+    "2": 212,
+    "1": 2,
+    "0": 3191,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 116,
+    "4": 191,
+    "5": 3
+   }
+  },
+  "STRKUSDT": {
+   "levels": 303,
+   "levels_touched": 235,
+   "avg_touches": 1.37,
+   "touch_bounce_rate": 0.536,
+   "level_break_rate": 0.888,
+   "break_rejections": 24,
+   "pressure_tests": 28,
+   "csi_distribution": {
+    "2": 300,
+    "1": 4,
+    "0": 3101,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 131,
+    "4": 178,
+    "5": 0
+   }
+  },
+  "FHEUSDT": {
+   "levels": 277,
+   "levels_touched": 208,
+   "avg_touches": 1.23,
+   "touch_bounce_rate": 0.54,
+   "level_break_rate": 0.874,
+   "break_rejections": 29,
+   "pressure_tests": 14,
+   "csi_distribution": {
+    "2": 208,
+    "1": 10,
+    "0": 3187,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 83,
+    "4": 140,
+    "5": 0
+   }
+  },
+  "RIVERUSDT": {
+   "levels": 304,
+   "levels_touched": 227,
+   "avg_touches": 1.15,
+   "touch_bounce_rate": 0.484,
+   "level_break_rate": 0.885,
+   "break_rejections": 57,
+   "pressure_tests": 46,
+   "csi_distribution": {
+    "2": 0,
+    "1": 1,
+    "0": 3404,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 86,
+    "4": 137,
+    "5": 0
+   }
+  },
+  "ALLOUSDT": {
+   "levels": 295,
+   "levels_touched": 222,
+   "avg_touches": 1.37,
+   "touch_bounce_rate": 0.567,
+   "level_break_rate": 0.878,
+   "break_rejections": 23,
+   "pressure_tests": 15,
+   "csi_distribution": {
+    "2": 14,
+    "1": 4,
+    "0": 3387,
+    "-1": 0
+   },
+   "plan_outcomes": {
+    "1": 0,
+    "2": 0,
+    "3": 105,
+    "4": 174,
+    "5": 1
+   }
+  }
+ },
+ "aggregate": {
+  "csi_distribution": {
+   "2": 2167,
+   "1": 42,
+   "0": 31841,
+   "-1": 0
+  },
+  "plan_outcomes": {
+   "1": 0,
+   "2": 0,
+   "3": 967,
+   "4": 1519,
+   "5": 7
+  }
+ },
+ "errors": []
+}
