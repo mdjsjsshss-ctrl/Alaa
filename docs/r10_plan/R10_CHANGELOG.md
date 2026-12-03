@@ -24,3 +24,15 @@
 
 - R10.9 الأصلي: تشغيل الملف في TradingView ومطابقة الأحداث (يتطلب المستخدم).
 - دمج LSR في N1؛ walk-forward متعدد النوافذ؛ matched controls/ablation موسع؛ adversarial validation.
+
+## Session 3 (research phase 2)
+- `tools/bj_engine_v2.py` — canonical-fidelity reference engine v2 (N1 LSR-gated,
+  N2 sell-pressure+impact-failure+retention, CONT as state, no F7 emission, no EXPIRED),
+  streaming output, N2 sparse re-arm gate (R10.e).
+- `tools/bj_fullmarket_pipeline.py` — full-market downloader: 938 USDT-M perpetuals,
+  15m monthly archive 2025-12→2026-11 + REST December tail (polite retry), daily OI/LSR
+  metrics (cohort complete; full-market resumable download running).
+- `tools/bj_metrics_v2.py` — streaming Precision/Lift/Lead/MFE/MAE per family × split × fold.
+- `tools/bj_recall.py` — Recall/F1 run-start framework + duty cycle + run-start precision.
+- `BLACK_JOHN_R10_MULTI_LANE.pine` — R10.d1 structural zone boxes (prep zone, absorption
+  footprints, acceptance seal); no plot-budget consumption; no historical repainting.

@@ -135,10 +135,13 @@ def main():
                 fmiss.extend(fu.result())
         json.dump(fmiss, open(os.path.join(DATA, "funding_missing.json"), "w"))
         print(f"funding done. missing: {len(fmiss)}", flush=True)
-    if mode == "metrics":
-        cohort = json.load(open(os.path.join(ROOT, "data", "manifest.json")))["symbols"]
-        days = [(dt.date(2026, 1, 1) + dt.timedelta(d)).isoformat()
-                for d in range((dt.date(2026, 11, 30) - dt.date(2026, 1, 1)).days + 1)]
+    if mode in ("metrics", "metrics_full"):
+        if mode == "metrics":
+            cohort = json.load(open(os.path.join(ROOT, "data", "manifest.json")))["symbols"]
+        else:
+            cohort = syms
+        days = [(dt.date(2025, 12, 3) + dt.timedelta(d)).isoformat()
+                for d in range((dt.date(2026, 11, 30) - dt.date(2025, 12, 3)).days + 1)]
         tasks = [(s, d) for s in cohort for d in days
                  if not os.path.exists(os.path.join(DATA, "metrics", s, f"{s}-metrics-{d}.csv"))]
         print(f"metrics tasks: {len(tasks)}", flush=True)

@@ -43,6 +43,7 @@ PREP_EXPIRY = 16
 HZ = {"1h": 4, "24h": 96, "48h": 192, "72h": 288}
 THRESHOLDS = [0.05, 0.10, 0.20, 0.30, 0.50]
 LSR_WIN = 96
+N2_REARM = 96  # R10.e: emit N2 only at family onset (sparse emission; 12-bar gap over-fired — 91% duty, lift ~baseline)
 
 
 def load_15m_dir(sym, folder):
@@ -487,7 +488,7 @@ def replay(sym, bars, oi, lsr, variant, mode="full"):
                 recovered = c[i] >= n2base + 0.1 * ap or (upu and i > k)
                 if (impact_failed and recovered and l[i] >= n2base - 0.25 * ap and
                         c[i] >= n2base - RETAIN_TOL_ATR * ap):
-                    if not any(e["family"] == "N2" and i - e["bar"] < 12 for e in events[-12:]):
+                    if not any(e["family"] == "N2" and i - e["bar"] < N2_REARM for e in events[-N2_REARM:]):
                         ev(i, "N2_SELL_PRESSURE_ABSORPTION", n2base, "N2",
                            "DIRECT+PROXY" if (mode == "full" and sellDelta[k]) else "PROXY")
 

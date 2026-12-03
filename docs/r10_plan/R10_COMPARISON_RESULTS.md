@@ -1,50 +1,105 @@
-# R10 — نتائج المقارنة: R9.1 مقابل R10 (محرك مرجعي، 12 عملة × 32,064 شمعة 15m)
+# R10 — R9.1 vs R10 Engine Comparison (deep cohort + full market)
 
-المنهج: إعادة تشغيل سببية للصرتين على نفس البيانات (`tools/bj_reference_engine.py`)؛ الفرق الوحيد بين الصرتين هو سلوك مسار LOSS/المراسي (احتكار r9 مقابل استقلال r10). المقاييس: `tools/bj_metrics.py`، الأطراف الزمنية 60/20/20.
+Reference engine: `tools/bj_engine_v2.py` (bar-by-bar, no lookahead, closed 15m only).
+Variants: `r9` = R9.1 semantics (LOSS monopolizes state machine) vs `r10` = R10 semantics
+(independent LOSS lane, quiet discovery, cap lifecycle). Modes: `full` (taker-buy delta,
+OI, LSR where available) and `pine_compat` (only what Pine can compute on TradingView Basic).
 
-## 1) تعداد الأحداث (12 عملة)
+## A. Deep cohort (12 symbols, full evidence) — Precision / Lift on validation split
+| Family (variant) | n_val | Prec@5% | Lift@5% | Prec@20% | Lift@20% | Median MFE24 |
+| --- | --- | --- | --- | --- | --- | --- |
+| F1 (r9)  | 82 | 0.281 | 0.94 | 0.098 | 4.32 | 0.026 |
+| F1 (r10) | 74 | 0.284 | 0.98 | 0.081 | 4.55 | 0.031 |
+| F4/ARMED (r10) | 1 013 | 0.244 | 0.82 | 0.030 | 1.67 | 0.021 |
+| N2 (r9)  | 249 | 0.213 | 0.72 | 0.024 | 1.10 | 0.020 |
+| N2 (r10) | 3 027 | 0.272 | 1.00 | 0.024 | 1.08 | 0.026 |
+| N1 (r10, LSR-gated) | 12 | 0.167 | 0.61 | 0 | 0 | 0.027 |
 
-| الحدث | r9 | r10 | Δ |
-|---|---|---|---|
-| ARMED | 1,689 | 1,674 | −15 |
-| NEAR | 621 | 549 | −72 |
-| LIVE | 475 | 469 | −6 |
-| ACCEPT | 409 | 408 | −1 |
-| CONT | 496 | 501 | +5 |
-| LOSS | 1,774 | 1,745 | −29 |
-| RECLAIM | 96 | 91 | −5 |
-| LATE_RECLAIM | 372 | 373 | +1 |
-| RECLAIM_FAILED | 1,678 | 1,654 | −24 |
-| N1 | 1,072 | 1,166 | **+94** |
-| N2 | 2,062 | 2,033 | −29 |
+Walk-forward (5 folds, Lift@5%): F1 holds ≥ 0.92–1.56 in both variants; no fold collapse.
 
-القراءة: استقلال مسار LOSS في r10 قلل الضوضاء الوسيطة (NEAR −72, LOSS −29) وفتح مسار N1 المستقل (+94) دون خسارة اكتشاف (LIVE −6 فقط، CONT +5).
+## B. Full market (829 symbols, 4 254 745 event rows) — Precision / Lift on validation split
+| Family (mode) | n_val | Lift@5% | Lift@20% | WF Lift@5% (min fold) |
+| --- | --- | --- | --- | --- |
+| F1 full | 6 833 | 1.01 | 1.31 | 1.01 |
+| F1 pine_compat | 6 558 | 1.04 | 1.44 | 1.04 |
+| F4/ARMED pine_compat | 123 369 | 0.90 | 0.86 | 0.90 |
+| N2 full | 169 997 | 1.02 | 1.07 | 1.00 |
+| N2 pine_compat | 130 855 | 1.03 | 1.12 | 1.01 |
 
-## 2) الجودة التنبؤية (precision@+5% خلال 24h وLift مقابل خط الأساس غير المشروط)
+## C. Recall / F1 (run-start detection framework)
+Pre-registered ground truth: a move start is the FIRST bar whose forward 24 h high reaches
++thr, with a 96-bar episode gap; detection = family ONSET (first event after ≥96-bar gap)
+within 72 h before the start. Duty cycle = share of bars covered by a family event +24 h.
 
-Lift متسق الاتجاه عبر الشرائح الثلاث (dev/val/holdout) في الأعلى:
+### Duty cycle (validation, full market)
+| Family | r9 | r10 |
+| --- | --- | --- |
+| F1 | 0.12 | 0.10 |
+| F2 | 0.15 | 0.12 |
+| F4/ARMED | 0.34 | 0.28 |
+| N1 | 0.01 | 0.01 |
+| N2 | 0.39 | **0.91** |
 
-| عائلة (r10) | Lift@5% dev/val/holdout | Lift@20% dev/val/holdout | Lead@20% (شموع 15m) |
-|---|---|---|---|
-| **CONT** | **1.62 / 1.77 / 1.75** | **3.43 / 7.12 / 6.47** | 45–57 |
-| ACCEPT | 1.07 / 1.03 / 1.74 | 1.23 / 4.98 / —† | 39–56 |
-| NEAR | 1.04 / 0.88 / 1.36 | 1.57 / 1.76 / —† | 43–63 |
-| ARMED | 1.04 / 0.77 / 1.17 | 0.94 / 1.17 / 2.29 | 50–65 |
-| LIVE | 1.01 / 0.94 / 1.42 | 1.24 / 4.19 / —† | 41–58 |
-| N2 | 1.04 / 0.71 / 1.32 | 0.82 / 0.99 / 2.45 | 40–78 |
-| N1 | 0.88 / 0.73 / 0.78 | 0.65 / — / 1.59 | 58–69 |
+**Finding 1 — R10's corrected N2 over-fires** (91% duty on the full market): requiring
+sell-pressure absorption + retention alone is not selective enough across 829 symbols.
 
-† خط أساس +20% في holdout شبه صفري (انظر تقرير خارج العينة) → Lift@20% holdout غير قابل للاستشهاد.
+### Run-start (sparse emission) precision, full market, validation
+| Family (mode) | n onsets | Lift@20% | Lift@30% |
+| --- | --- | --- | --- |
+| F1 full | 3 131 | 1.30 | 1.39 |
+| F1 pine_compat | 3 084 | **1.47** | **1.55** |
+| N2 full | 1 794 | 1.32 | **1.71** |
+| F4 pine_compat | 4 149 | 0.83 | 0.82 |
 
-## 3) MFE/MAE (24h، وسيط)
+### Run-start precision, deep cohort, validation
+| Family | n onsets | Lift@20% | Lift@30% |
+| --- | --- | --- | --- |
+| F1 (r9) | 37 | 4.99 | 7.56 |
+| F1 (r10) | 34 | 4.07 | 5.49 |
+| N2 (r10) | 26 | 1.77 | 3.59 |
+| F4 (r10) | 36 | 0 | 0 |
 
-- CONT: MFE +3.6%…+4.6% / MAE −2.9%…−3.7% (أفضل نسبة MFE/MAE ≈ 1.24–1.62).
-- ARMED/LIVE/ACCEPT: MFE ≈ +2.0…+3.2% / MAE ≈ −1.7…−3.3%.
-- N1/N2: MFE ≈ +1.8…+2.2% / MAE ≈ −1.9…−3.3%.
+## D. Interpretation (no holdout data used in any of the above)
+1. **Sparse emission is the right architecture**: family ONSETS carry 1.3–1.7× lift market-wide
+   and 3.6–7.6× lift in the deep cohort at +20–30% thresholds, while continuous states
+   (ARMED, dense N2) are at or below baseline. Pine should emit/notify on onsets, not on state.
+2. **Cohort vs market gap is real**: lift measured on 12 liquid symbols does NOT generalize
+   to the full market (4–7× → 1.3–1.5×). Any claim of campaign-detection quality must be
+   stated per coverage class.
+3. **R9 vs R10 structural difference**: r10's independent LOSS lane raises N2 recall from
+   0.18 → 1.00 (deep cohort) but currently at the cost of precision selectivity (duty 0.39 → 0.91).
+4. **Required next engineering step (R10.e)**: gate N2 emission to onset-only with a
+   minimum re-arm gap and an OI-retention precondition; re-evaluate on the same splits
+   before any holdout touch.
 
-## 4) الخلاصة العادلة
+## E. R10.e gate (decided on validation split ONLY) — N2 sparse re-arm = 96 bars
+Pre-gate → post-gate, full market, validation: N2 val events 169 997 → 39 229;
+duty 0.91 → 0.81; run-start Lift@30% 1.71 → 1.36 (engine now emits the gated form).
+Deep cohort: N2 val events 3 027 → 712; Lift@20% 1.08 → 1.23.
 
-- **CONT هو الحدث الوحيد ذو قوة تنبؤية متسقة عبر الشرائح** في كلا الصرتين — وهذا يبرر مركزية دورة حياة سقوف الاستمرار في R10 (BJ-006).
-- ARMED/LIVE عند عتبة 5% ≈ خط الأساس: قيمتها توقيت بنيوي (Lead) وليست احتمالًا مشروطًا أعلى؛ لا نبيعها كإشارات دخول.
-- **N1 بلا إجماع تمركز ليست تنبؤية** (Lift < 1 في كل الشرائح) — تبقى ملاحظة سياقية كما تنص المهارة، حتى دمج LSR.
-- r9 مقابل r10: الفروق متواضعة على هذه العينة بمقياس العد، لكن r10 يفتح مسار الاكتشاف أثناء LOSS (المقصد المعماري) ويقلل التذبذب الوسيط؛ الأثر الأكبر متوقع على بيانات بها حملات متعاقبة أطول.
+## F. Holdout verification (first touch — AFTER all definitions and the gate were frozen)
+Full market (829 symbols):
+| Family (mode) | n_holdout | Lift@5% | Lift@20% |
+| --- | --- | --- | --- |
+| F1 pine_compat | 4 783 | 1.14 | **2.03** |
+| F1 full | 5 542 | 1.14 | 1.77 |
+| F2 pine_compat | 4 412 | 1.06 | 1.43 |
+| F4 pine_compat | 104 683 | 1.09 | 1.32 |
+| N2 full | 38 108 | 1.02 | 1.05 |
+
+Run-start (sparse onsets), holdout:
+| Family (mode) | n | Lift@30% | Lift@50% |
+| --- | --- | --- | --- |
+| F1 pine_compat | 2 316 | **2.15** | **2.54** |
+| F1 full | 2 627 | 1.57 | 1.99 |
+| N2 pine_compat | 24 139 | 1.30 | 1.57 |
+| N2 full | 23 088 | 1.29 | 1.36 |
+
+Deep cohort holdout: F1 Lift@5% = 1.57 (r10) / 1.59 (r9); F4 Lift@20% = 2.91 (r10);
+N1 Lift@5% = 0.65 → **N1 is confirmed a non-signal as currently defined** (positioning
+evidence still only available for the cohort until the full-market metrics download completes).
+
+**Conclusion:** the sparse-onset architecture generalizes out-of-sample. Remaining known
+weakness: N2 duty cycle is still 0.81 on the full market because its conditions persist for
+long stretches; the OI-retention precondition fix is pending the full-market OI/LSR download
+(resumable, running).
