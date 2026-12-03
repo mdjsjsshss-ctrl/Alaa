@@ -1,3 +1,6 @@
 __pycache__/
 data/raw/
 data/replay_events.jsonl
+data/fullmarket/
+data/engine_v2_events*.jsonl
+data/tail_failures.json

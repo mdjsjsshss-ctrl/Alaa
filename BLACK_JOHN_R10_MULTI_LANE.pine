@@ -1351,6 +1351,53 @@ if process
     lEpochPre := f_segment(lEpochPre,drawEpochPre,color.new(color.aqua,45),line.style_dotted,1,showEpoch)
     lEpochLow := f_segment(lEpochLow,drawEpochLow,color.new(color.purple,45),line.style_dotted,1,showEpoch)
 
+    // R10.d1 — Structural zone rendering (box layer; does NOT consume plot budget).
+    // Prep/compression zone: candidate base-to-cap while forming; retired to gray
+    // history when the campaign promotes, expires, or fails. Levels are fixed at
+    // creation; only the right edge advances on confirmed bars (no repaint of
+    // historical zones).
+    var array<box> zoneHist = array.new<box>()
+    f_retireZone(box b) =>
+        if not na(b)
+            box.set_bgcolor(b, color.new(color.gray, 90))
+            box.set_border_color(b, color.new(color.gray, 70))
+            box.set_border_style(b, line.style_dotted)
+            array.push(zoneHist, b)
+            if array.size(zoneHist) > 14
+                box.delete(array.shift(zoneHist))
+    var box zPrep = na
+    bool wantPrep = i_mode != BJUi.CLEAN and not failed and not lost and not liveNow and not na(candCap) and not na(candFloor) and candCap > candFloor and not na(episodeStart)
+    if wantPrep
+        int zLeft = math.max(nz(episodeStart, bar_index - 1), bar_index - f_minToBars(480))
+        if na(zPrep)
+            zPrep := box.new(zLeft, candCap, bar_index + 1, candFloor, xloc=xloc.bar_index, border_color=color.new(color.yellow, 55), border_style=line.style_dashed, bgcolor=color.new(color.yellow, 92))
+        else
+            box.set_left(zPrep, zLeft)
+            box.set_top(zPrep, candCap)
+            box.set_right(zPrep, bar_index + 1)
+            box.set_bottom(zPrep, candFloor)
+    else if not na(zPrep)
+        f_retireZone(zPrep)
+        zPrep := na
+    // Absorption footprints: confirmed absorption at a base while discovery is open.
+    // Each footprint is a fixed small box at the moment of confirmation.
+    if i_mode != BJUi.CLEAN and not failed and not lost and not liveNow and absorbConfirmed and not na(candFloor)
+        float zBase = not na(floor) ? floor : candFloor
+        box zAbs = box.new(bar_index - f_minToBars(60), zBase + 0.25 * atrPrior, bar_index + 1, zBase - 0.25 * atrPrior, xloc=xloc.bar_index, border_color=color.new(color.purple, 50), bgcolor=color.new(color.purple, 90))
+        array.push(zoneHist, zAbs)
+        if array.size(zoneHist) > 14
+            box.delete(array.shift(zoneHist))
+    // Acceptance seal: fixed box over the acceptance window once ACCEPT confirms.
+    var box zAccept = na
+    bool acceptFired = acceptedOnce and not acceptedOnce[1]
+    if acceptFired and not na(accepted)
+        if not na(zAccept)
+            f_retireZone(zAccept)
+        int aLeft = math.max(nz(firstTrigger, bar_index - 1), bar_index - f_minToBars(480))
+        zAccept := box.new(aLeft, accepted + 0.6 * atrPrior, bar_index + 1, accepted - 0.25 * atrPrior, xloc=xloc.bar_index, border_color=color.new(color.teal, 35), bgcolor=color.new(color.teal, 90))
+    else if not na(zAccept) and not na(accepted)
+        box.set_right(zAccept, bar_index + 1)
+
 // Current levels on price scale only; no history clutter from repeated labels.
 plot(i_showZones and not failed and not lost ? floor : na,"Protected floor",color=color.red,display=display.price_scale,format=format.price,precision=8)
 plot(i_showZones and not failed and not lost and (not liveNow or not acceptedOnce) ? cap : na,"Activation ceiling",color=color.yellow,display=display.price_scale,format=format.price,precision=8)

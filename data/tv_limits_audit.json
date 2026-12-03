@@ -1,7 +1,7 @@
 [
  {
   "file": "BLACK_JOHN_R10_MULTI_LANE.pine",
-  "lines": 1483,
+  "lines": 1530,
   "plot_calls": 59,
   "plotchar_calls": 2,
   "plotshape_calls": 0,
@@ -10,7 +10,7 @@
   "request_security_lower_tf": 1,
   "line_new": 2,
   "label_new": 2,
-  "box_new": 0,
+  "box_new": 3,
   "table_new": 1,
   "barstate_isconfirmed_uses": 9,
   "varip_uses": 0,
