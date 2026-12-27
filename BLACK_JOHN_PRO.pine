@@ -175,11 +175,9 @@ bool   i_showTable     = input.bool(true, "Show dashboard table", group = G_VIS)
 bool barClosed = barstate.isconfirmed
 float atr = ta.atr(i_atrLen)
 
-// --- Symbol-relative baselines (median of PRIOR closed bars only) ---
-float volBase  = na(vol) ? na : ta.median(ta.valuewhen(barClosed and bar_index > 0 ? vol : na, i_basePrimary, 0)[1:])
-// Simpler robust baseline using ta.median over lookback via request of history:
-// Pine lacks direct "median of previous N excluding current"; we use ta.median
-// on a stretched reference and disclose the approximation as DERIVED.
+// --- Symbol-relative baselines (median of trailing window) ---
+// NOTE: Pine ta.median includes the current bar. This is a DERIVED approximation
+// of the R3 "previous N closed bars" baseline; disclosed as such.
 float volMed   = ta.median(vol, i_basePrimary)
 float rngMed   = ta.median(high - low, i_basePrimary)
 float trMed    = ta.median(ta.tr(true), i_basePrimary)
@@ -206,31 +204,22 @@ float cvdProxy = ta.cum(i_useDeltaProxy ? deltaProxy : 0.0)
 int dimsExpanded = (volRel >= i_pulseMult ? 1 : 0) + (rngRel >= i_pulseMult ? 1 : 0) + (trRel >= i_pulseMult ? 1 : 0)
 bool execPulse = barClosed and dimsExpanded >= i_pulseMinDims and not na(volRel)
 
-// Pulse history for cluster detection
-var int lastPulseBar = na
-var int pulseCountA = 0
-var int pulseCountB = 0
-if execPulse
-    lastPulseBar := bar_index
-bool clusterA = false
-bool clusterB = false
-if execPulse and not na(lastPulseBar[1])
-    // count pulses in trailing windows using a simple rolling counter
-    pulseCountA := 0
-    pulseCountB := 0
-// Rolling pulse counters (approximate via sum over window)
+// Rolling pulse counters for cluster detection
 float pulsesA = ta.sum(execPulse ? 1 : 0, i_clusA)
 float pulsesB = ta.sum(execPulse ? 1 : 0, i_clusB)
 bool execCluster = barClosed and (pulsesA >= 2 or pulsesB >= 3)
 
 // Execution cooling: bars since last pulse
 var int barsSincePulse = 1000
+var bool executionRenewed = false
+bool wasCooling = barsSincePulse > i_coolBars
 if execPulse
+    executionRenewed := wasCooling
     barsSincePulse := 0
 else
     barsSincePulse += 1
+    executionRenewed := false
 bool executionCooling = barsSincePulse > i_coolBars
-bool executionRenewed = execPulse and barsSincePulse <= 1
 
 // ============================================================================
 // 4. PRICE STRUCTURE ENGINE (26 concepts A01–A26)
@@ -537,7 +526,6 @@ elif F6
 // evidence-gated; no mandatory linear path.
 
 var BJState state = BJState.OBSERVATION
-var string statePhase = ""
 var bool noChaseFlag = false
 
 // State transition logic (evidence-gated, non-linear)
@@ -690,12 +678,6 @@ if i_plotLevels
 
 // State & family signals
 if i_plotSignals and barClosed
-    color stateCol = state == BJState.LIVE_IGNITION ? color.new(color.green, 0) :
-         state == BJState.NEAR_IGNITION ? color.new(color.lime, 0) :
-         state == BJState.ARMED ? color.new(color.yellow, 0) :
-         state == BJState.FAILURE ? color.new(color.red, 0) :
-         state == BJState.RESET ? color.new(color.orange, 0) :
-         color.new(color.gray, 30)
     plotchar(state == BJState.LIVE_IGNITION, "LIVE", "▲ LIVE", location = location.belowbar, color = color.green, size = size.small)
     plotchar(state == BJState.NEAR_IGNITION, "NEAR", "◆ NEAR", location = location.belowbar, color = color.lime, size = size.tiny)
     plotchar(state == BJState.FAILURE, "FAIL", "✕ FAIL", location = location.abovebar, color = color.red, size = size.small)
@@ -707,8 +689,8 @@ if i_research and i_showF7 and barClosed
     plotchar(f7Precursor, "F7p", "F7·p", location = location.top, color = color.new(color.purple, 40), size = size.tiny)
 
 // Research track marker
-if i_research and i_showB and activeResearch != BJResearchTrack.RT_NONE
-    plotchar(true, "RT", "B", location = location.top, color = color.new(color.blue, 30), size = size.tiny)
+if i_research and i_showB and barClosed
+    plotchar(activeResearch != BJResearchTrack.RT_NONE, "RT", "B", location = location.top, color = color.new(color.blue, 30), size = size.tiny)
 
 // Dashboard table
 if i_showTable
