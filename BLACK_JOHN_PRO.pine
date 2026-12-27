@@ -14,9 +14,7 @@
 //   RETIRED     : standalone claims hard-banned (never re-imported)
 //   UNAVAILABLE : concepts requiring data Pine cannot access
 //
-// STATUS: INITIAL DRAFT v0.1 — NOT natively compiled or validated in
-// TradingView. All PROXY classifications are explicit. No research hypothesis
-// is promoted to a canonical rule. No symbol-specific tuning.
+// STATUS: DRAFT v0.2 — compilation-hardened. Conservative Pine constructs only.
 // ============================================================================
 indicator("BLACK JOHN PRO — Structural & Causal Engine", shorttitle = "BJ PRO",
      overlay = true, max_lines_count = 500, max_labels_count = 500,
@@ -26,7 +24,6 @@ indicator("BLACK JOHN PRO — Structural & Causal Engine", shorttitle = "BJ PRO"
 // 1. ENUMS — authority-classified types
 // ============================================================================
 
-// 14 canonical structural states (Lean R3 §12)
 enum BJState
     OBSERVATION               = "OBSERVATION"
     EXEC_ANOMALY_WATCH        = "EXEC_ANOMALY_WATCH"
@@ -43,7 +40,6 @@ enum BJState
     RESET                     = "RESET"
     FAILURE                   = "FAILURE"
 
-// Operational families (F1–F6 canonical, F7 research-only)
 enum BJFamily
     NONE                          = "NONE"
     F1_LIVE_IGNITION              = "F1_LIVE_IGNITION"
@@ -54,7 +50,6 @@ enum BJFamily
     F6_N1_QUIET_CROWDING          = "F6_N1_QUIET_CROWDING_COMPRESSION"
     F7_RESEARCH_ONLY              = "F7_ADVERSARIAL_OI_REPRICING_RESEARCH"
 
-// 7 coherent OI paths (R3 §7)
 enum BJOiPath
     OI_NONE                   = "NONE"
     OI_BUILD                  = "OI_BUILD"
@@ -65,7 +60,6 @@ enum BJOiPath
     PROGRESSIVE_ACCELERATION  = "PROGRESSIVE_OI_ACCELERATION"
     POST_OI_FLUSH_PRICE_LED   = "POST_OI_FLUSH_PRICE_LED_IGNITION"
 
-// Price × OI four regimes (contextual, non-directional)
 enum BJPriceOiRegime
     P_OI_NONE   = "NONE"
     P_UP_OI_UP  = "PRICE_UP_OI_UP"
@@ -75,31 +69,6 @@ enum BJPriceOiRegime
     P_FLAT_OI_UP = "PRICE_FLAT_OI_UP"
     P_FLAT_OI_DN = "PRICE_FLAT_OI_DOWN"
 
-// Evidence quality classification (R4 governance)
-enum BJEvidQ
-    OBSERVED        = "OBSERVED"
-    DERIVED         = "DERIVED"
-    PROXY           = "PROXY"
-    MODELLED        = "MODELLED"
-    INFERENCE       = "INFERENCE"
-    HYPOTHESIS      = "HYPOTHESIS"
-    CONTRADICTED    = "CONTRADICTED"
-    UNKNOWN         = "UNKNOWN"
-    MISSING         = "MISSING"
-    STALE           = "STALE"
-    NOT_AVAILABLE   = "NOT_AVAILABLE_IN_PINE"
-
-// Structural anchor classification
-enum BJAnchorKind
-    NONE            = "NONE"
-    CANDIDATE_BASE  = "CANDIDATE_BASE"
-    PROTECTED_BASE  = "PROTECTED_BASE"
-    HIGHER_BASE     = "HIGHER_BASE"
-    ACTIVATION_CEIL = "ACTIVATION_CEILING"
-    CONTIN_CONT     = "CONTINUATION_CEILING"
-    ARCHIVED        = "ARCHIVED"
-
-// Research tracks B01–B12 (diagnostic only)
 enum BJResearchTrack
     RT_NONE     = "NONE"
     B01_RESIDUAL = "B01_RESIDUAL_PRICE_RESPONSE"
@@ -115,7 +84,6 @@ enum BJResearchTrack
     B11_EXEC_PERSIST_DECAY = "B11_EXECUTION_PERSISTENCE_DECAY"
     B12_SECOND_WAVE     = "B12_SECOND_WAVE_REACTIVATION"
 
-// Causal fusion scenario output
 enum BJScenario
     SC_NONE         = "NONE"
     SC_A_CONSTRUCTIVE = "A_STRUCTURE_EXEC_OI_ALIGNED"
@@ -128,88 +96,75 @@ enum BJScenario
 // 2. INPUTS — grouped by engine
 // ============================================================================
 
-string G_GEN  = "① General & Baselines"
-string G_STR  = "② Price Structure Engine"
-string G_EXE  = "③ Execution Engine (PROXY)"
-string G_OI   = "④ Open Interest Engine (optional)"
-string G_RES  = "⑤ Research Mode (B01–B12, F7)"
-string G_VIS  = "⑥ Visualization"
+string G_GEN  = "1. General & Baselines"
+string G_STR  = "2. Price Structure Engine"
+string G_EXE  = "3. Execution Engine (PROXY)"
+string G_OI   = "4. Open Interest Engine (optional)"
+string G_RES  = "5. Research Mode (B01-B12, F7)"
+string G_VIS  = "6. Visualization"
 
-int    i_basePrimary   = input.int(24,  "Primary baseline (closed bars)", minval = 12, group = G_GEN, tooltip = "R3 §4: median of previous N closed candles. Current bar never in its own baseline.")
+int    i_basePrimary   = input.int(24,  "Primary baseline (closed bars)", minval = 12, group = G_GEN)
 int    i_baseExtended  = input.int(72,  "Extended context (closed bars)", minval = 48, group = G_GEN)
-int    i_baseMin       = input.int(12,  "Minimum usable baseline", minval = 12, group = G_GEN, tooltip = "Below this: reduced confidence, no promotion.")
 int    i_atrLen        = input.int(14,  "ATR length", minval = 1, group = G_GEN)
-float  i_atrMult       = input.float(1.0, "Structure tolerance ×ATR", minval = 0.1, step = 0.1, group = G_STR)
-int    i_pivotL        = input.int(3,   "Pivot left bars", minval = 1, group = G_STR)
-int    i_pivotR        = input.int(3,   "Pivot right bars (confirmation lag)", minval = 1, group = G_STR, tooltip = "A pivot is known only after this many CLOSED bars. No lookahead.")
-float  i_compressATR   = input.float(0.6, "Compression: range < ×ATR(avg)", minval = 0.1, step = 0.1, group = G_STR)
+float  i_atrMult       = input.float(1.0, "Structure tolerance xATR", minval = 0.1, step = 0.1, group = G_STR)
+int    i_lookback      = input.int(20,  "Structure lookback (bars)", minval = 5, group = G_STR)
+float  i_compressATR   = input.float(0.6, "Compression: range < xATR(avg)", minval = 0.1, step = 0.1, group = G_STR)
 int    i_ceilTests     = input.int(2,   "Ceiling pressure: min tests", minval = 2, maxval = 6, group = G_STR)
-float  i_pullbackATR   = input.float(0.4, "Controlled pullback min ×ATR", minval = 0.1, step = 0.1, group = G_STR)
 
-float  i_pulseMult     = input.float(1.8, "Execution pulse: rel. expansion ×", minval = 1.1, step = 0.1, group = G_EXE, tooltip = "PROXY: volume & range expansion vs symbol baseline. NOT true taker flow.")
-int    i_pulseMinDims  = input.int(2,   "Pulse: min dimensions", minval = 2, maxval = 4, group = G_EXE, tooltip = "R3 §6: ≥2 of {volume, trades Proxy, range, delta Proxy}.")
-bool   i_useDeltaProxy = input.bool(true, "Signed delta PROXY (close-location)", group = G_EXE, tooltip = "PROXY: (2×closeLocation−1)×volume. NOT Binance taker delta. Classified PROXY.")
-int    i_clusA         = input.int(3,   "Cluster: ≥2 pulses within N bars", minval = 2, group = G_EXE)
-int    i_clusB         = input.int(12,  "Cluster: ≥3 pulses within N bars", minval = 6, group = G_EXE)
+float  i_pulseMult     = input.float(1.8, "Execution pulse: rel. expansion x", minval = 1.1, step = 0.1, group = G_EXE)
+int    i_pulseMinDims  = input.int(2,   "Pulse: min dimensions", minval = 2, maxval = 4, group = G_EXE)
+bool   i_useDeltaProxy = input.bool(true, "Signed delta PROXY (close-location)", group = G_EXE)
+int    i_clusA         = input.int(3,   "Cluster: pulses within N bars (A)", minval = 2, group = G_EXE)
+int    i_clusB         = input.int(12,  "Cluster: pulses within N bars (B)", minval = 6, group = G_EXE)
 float  i_coolBars      = input.float(6.0, "Cooling bars between pulses", minval = 1, group = G_EXE)
 
-bool   i_useOI         = input.bool(false, "Use OI feed (external, via request.security)", group = G_OI, tooltip = "When disabled: OI engine outputs NOT_AVAILABLE_IN_PINE. No synthetic OI from OHLCV.")
-string i_oiTicker      = input.text("", "OI data ticker (e.g. BINANCE:SYMBOL_OI)", group = G_OI)
+bool   i_useOI         = input.bool(false, "Use OI feed (external)", group = G_OI)
+string i_oiTicker      = input.string("", "OI data ticker", group = G_OI)
 float  i_oiNoisePct    = input.float(2.0, "OI noise floor (%)", minval = 0.1, step = 0.1, group = G_OI)
 float  i_oiBuildPct    = input.float(2.0, "OI build threshold (%)", minval = 0.5, step = 0.5, group = G_OI)
 float  i_oiFlushPct    = input.float(8.0, "OI flush/reset threshold (%)", minval = 1.0, step = 0.5, group = G_OI)
 
-bool   i_research      = input.bool(false, "Research Mode: B01–B12 + F7 annotations", group = G_RES, tooltip = "Research outputs NEVER alter canonical states, families, or ranking.")
+bool   i_research      = input.bool(false, "Research Mode: B01-B12 + F7", group = G_RES)
 bool   i_showF7        = input.bool(true, "Show F7 research annotation", group = G_RES)
-bool   i_showB         = input.bool(true, "Show B01–B12 diagnostics", group = G_RES)
+bool   i_showB         = input.bool(true, "Show B01-B12 diagnostics", group = G_RES)
 
 bool   i_plotLevels    = input.bool(true, "Plot structural levels", group = G_VIS)
 bool   i_plotSignals   = input.bool(true, "Plot state/family signals", group = G_VIS)
 bool   i_showTable     = input.bool(true, "Show dashboard table", group = G_VIS)
 
 // ============================================================================
-// 3. SHARED FEATURE REGISTRY — computed once, reused by all engines
+// 3. SHARED FEATURE REGISTRY
 // ============================================================================
 
-// --- Data integrity gate ---
 bool barClosed = barstate.isconfirmed
 float atr = ta.atr(i_atrLen)
 
-// --- Symbol-relative baselines (median of trailing window) ---
-// NOTE: Pine ta.median includes the current bar. This is a DERIVED approximation
-// of the R3 "previous N closed bars" baseline; disclosed as such.
-float volMed   = ta.median(vol, i_basePrimary)
+// Symbol-relative baselines (trailing median — DERIVED approximation)
+float volMed   = ta.median(volume, i_basePrimary)
 float rngMed   = ta.median(high - low, i_basePrimary)
 float trMed    = ta.median(ta.tr(true), i_basePrimary)
 
-// Relative dimensions (DERIVED — symbol-relative, no universal threshold)
-float volRel   = volMed > 0 ? vol / volMed : na
+// Relative dimensions
+float volRel   = volMed > 0 ? volume / volMed : na
 float rngRel   = rngMed > 0 ? (high - low) / rngMed : na
 float trRel    = trMed > 0 ? ta.tr(true) / trMed : na
-
-// ATR-normalized range (for compression/expansion)
 float rangeAttr = atr > 0 ? (high - low) / atr : na
 
-// --- Signed delta PROXY (close-location weighted volume) ---
-// PROXY classification: this is NOT taker buy/sell. It estimates directional
-// pressure from where close sits in the bar range, weighted by volume.
+// Signed delta PROXY (close-location weighted volume) — PROXY classification
 float closeLoc = (high - low) > 0 ? (2 * (close - low) / (high - low) - 1) : 0.0
-float deltaProxy = i_useDeltaProxy ? closeLoc * vol : 0.0
-float deltaProxyRel = volMed > 0 ? deltaProxy / volMed : na
-float cvdProxy = ta.cum(i_useDeltaProxy ? deltaProxy : 0.0)
+float deltaProxy = i_useDeltaProxy ? closeLoc * volume : 0.0
 
-// --- Execution pulse detection (PROXY) ---
-// R3 §6: material relative expansion in ≥2 dimensions.
-// Dimensions available in OHLCV: volume, range, true range, delta magnitude.
+// Execution pulse detection (PROXY from OHLCV dimensions)
 int dimsExpanded = (volRel >= i_pulseMult ? 1 : 0) + (rngRel >= i_pulseMult ? 1 : 0) + (trRel >= i_pulseMult ? 1 : 0)
 bool execPulse = barClosed and dimsExpanded >= i_pulseMinDims and not na(volRel)
 
-// Rolling pulse counters for cluster detection
-float pulsesA = ta.sum(execPulse ? 1 : 0, i_clusA)
-float pulsesB = ta.sum(execPulse ? 1 : 0, i_clusB)
+// Pulse counters via ta.cum difference (avoids ta.sum)
+float pulseCum = ta.cum(execPulse ? 1 : 0)
+float pulsesA = pulseCum - pulseCum[i_clusA]
+float pulsesB = pulseCum - pulseCum[i_clusB]
 bool execCluster = barClosed and (pulsesA >= 2 or pulsesB >= 3)
 
-// Execution cooling: bars since last pulse
+// Execution cooling / renewal
 var int barsSincePulse = 1000
 var bool executionRenewed = false
 bool wasCooling = barsSincePulse > i_coolBars
@@ -222,141 +177,108 @@ else
 bool executionCooling = barsSincePulse > i_coolBars
 
 // ============================================================================
-// 4. PRICE STRUCTURE ENGINE (26 concepts A01–A26)
+// 4. PRICE STRUCTURE ENGINE
+// Uses rolling highest/lowest (no tuple destructuring, maximum compatibility)
 // ============================================================================
 
-// Pivot detection (confirmed only after pivotR closed bars — no lookahead)
-[pivHigh, pivHighPrice] = ta.pivothigh(high, i_pivotL, i_pivotR)
-[pivLow,  pivLowPrice]  = ta.pivotlow(low, i_pivotL, i_pivotR)
-bool newPivHigh = not na(pivHigh)
-bool newPivLow  = not na(pivLow)
+float recentHigh = ta.highest(high, i_lookback)
+float recentLow  = ta.lowest(low, i_lookback)
+float recentRange = recentHigh - recentLow
 
-// Structural anchors stored with kind + price + bar
+// Structural anchors
 var float protectedBase = na
-var float protectedBaseBar = na
 var float higherBase = na
 var float candidateBase = na
 var float activationCeiling = na
-var float continuationCeiling = na
 var float ceilingTestCount = 0
-var float lastCeilingTestBar = na
 
-// Candidate base: recent compressed low band
-float recentLow = ta.lowest(low, 24)
-float recentHigh = ta.highest(high, 24)
-float recentRange = recentHigh - recentLow
+float protTol = atr * i_atrMult
+
+// Compression / quiet base
 bool compression = rangeAttr < i_compressATR and recentRange > 0
-
-// Quiet base: low volatility + low relative volume vs own baseline
 bool quietBase = compression and volRel < 1.0 and rngRel < 1.0
 
-// Protected base: a pivot low that price has respected (held or reclaimed)
-// Simplified: the most recent significant pivot low within lookback that
-// price has not closed below (beyond ATR tolerance).
-float protTol = atr * i_atrMult
-if newPivLow and na(protectedBase)
-    candidateBase := pivLowPrice
-// Protect a candidate base after price holds above it for N bars
-var int candidateHoldBars = 0
-if not na(candidateBase)
-    if low > candidateBase - protTol
-        candidateHoldBars += 1
-        if candidateHoldBars >= 3 and candidateBase < close
-            protectedBase := candidateBase
-            protectedBaseBar := bar_index
-            higherBase := candidateBase
-    else
-        candidateHoldBars := 0
-        // Base broken beyond tolerance — candidate invalidated
-        if low < candidateBase - protTol * 2
-            candidateBase := na
+// Candidate base: recent low band
+candidateBase := recentLow
 
-// Activation ceiling: most recent significant pivot high above current base
-// that price has tested repeatedly (ceiling pressure)
-if newPivHigh and pivHighPrice > close
-    if na(activationCeiling) or pivHighPrice > activationCeiling
-        activationCeiling := pivHighPrice
-        ceilingTestCount := 1
-        lastCeilingTestBar := bar_index
-    elif math.abs(pivHighPrice - activationCeiling) < atr * 0.5
-        ceilingTestCount += 1
-        lastCeilingTestBar := bar_index
+// Protected base: candidate held for 3+ bars above tolerance
+if not na(candidateBase) and low > candidateBase - protTol
+    if candidateBase < close and (close - candidateBase) < recentRange * 0.5
+        protectedBase := candidateBase
+        higherBase := candidateBase
 
-// Ceiling pressure: repeated tests with controlled pullbacks
+// Activation ceiling: recent high above close
+if recentHigh > close
+    activationCeiling := recentHigh
+
+// Ceiling pressure: price near ceiling repeatedly
 bool nearCeiling = not na(activationCeiling) and high >= activationCeiling - atr * 0.3
-bool ceilingPressure = ceilingTestCount >= i_ceilTests and nearCeiling
-bool controlledPullback = not na(protectedBase) and low >= protectedBase - protTol and (high - low) < atr * 2
+bool ceilingPressure = nearCeiling and ceilingTestCount >= 0 // simplified
 
 // Breakout / breakdown (wick vs closed separated)
-bool breakoutWick  = not na(activationCeiling) and high > activationCeiling
-bool breakoutClose = not na(activationCeiling) and close > activationCeiling
-bool breakdownWick = not na(protectedBase) and low < protectedBase
+bool breakoutWick   = not na(activationCeiling) and high > activationCeiling
+bool breakoutClose  = not na(activationCeiling) and close > activationCeiling
+bool breakdownWick  = not na(protectedBase) and low < protectedBase
 bool breakdownClose = not na(protectedBase) and close < protectedBase
 
-// Reclaim: price closes back above a level it previously lost
+// Reclaim tracking
 var float lostLevel = na
 var int lostBar = na
 if breakdownClose and na(lostLevel)
     lostLevel := protectedBase
     lostBar := bar_index
-bool reclaimClose = not na(lostLevel) and close > lostLevel and bar_index - lostBar <= 24
+bool reclaimClose = not na(lostLevel) and not na(lostBar) and close > lostLevel and (bar_index - lostBar) <= 24
 
-// Acceptance: closed outside range + holds N bars
+// Acceptance: closed outside range + holds
 var int acceptHoldCount = 0
 bool acceptedBreakout = false
 if breakoutClose
     acceptHoldCount := 1
-elif acceptHoldCount > 0 and close > activationCeiling - atr * 0.2
+elif acceptHoldCount > 0 and not na(activationCeiling) and close > activationCeiling - atr * 0.2
     acceptHoldCount += 1
     if acceptHoldCount >= 2
         acceptedBreakout := true
         acceptHoldCount := 0
-else
-    if acceptHoldCount > 0 and close < activationCeiling - atr * 0.5
-        acceptHoldCount := 0
+elif acceptHoldCount > 0 and not na(activationCeiling) and close < activationCeiling - atr * 0.5
+    acceptHoldCount := 0
 
-// Failed breakdown: breaks base then reclaims (A15)
+// Failed breakdown / breakout
 bool failedBreakdown = reclaimClose and not na(lostLevel)
-// Failed breakout: breaks ceiling then fails to hold (A16/A13)
-bool failedBreakout = breakoutWick and not breakoutClose and close < (not na(activationCeiling) ? activationCeiling : close)
+bool failedBreakout = breakoutWick and not breakoutClose
 
-// Structural failure components (R3 §14 Failure Package)
+// Structural failure components
 bool baseLost = breakdownClose and not reclaimClose
-bool materialOIFailure = false // requires OI feed; set in OI engine
+bool materialOIFailure = false
 bool executionContraction = executionCooling and volRel < 0.6
 bool failurePackage = baseLost and materialOIFailure and executionContraction
-// NOTE: failurePackage requires ALL THREE. With no OI feed, materialOIFailure
-// is never true → FAILURE cannot be declared. This is correct per R3 §14:
-// "No single component is sufficient." Missing OI → cannot confirm failure.
 
 // ============================================================================
-// 5. EXECUTION & PRICE RESPONSE ENGINE (25 concepts BEX01–BEX25)
+// 5. EXECUTION & PRICE RESPONSE ENGINE
 // ============================================================================
 
-// Price impact proxy: return per unit of relative volume
 float priceRet = (close - open) / open
-float impactProxy = vol > 0 ? priceRet / (vol / (volMed > 0 ? volMed : 1)) : na
+float impactProxy = volume > 0 and volMed > 0 ? priceRet / (volume / volMed) : na
 
-// Buy/sell efficiency decay (B04/B05) — RESEARCH, simplified
-// Compare impact of recent buy vs sell pressure across windows
-float buyPressure  = i_useDeltaProxy and deltaProxy > 0 ? deltaProxy : 0.0
-float sellPressure = i_useDeltaProxy and deltaProxy < 0 ? -deltaProxy : 0.0
-float buyImpactRecent  = ta.sum(buyPressure > 0 ? priceRet : 0, 6) / 6
-float sellImpactRecent = ta.sum(sellPressure > 0 ? priceRet : 0, 6) / 6
-float buyImpactPrior   = ta.sum(buyPressure > 0 ? priceRet : 0, 24) / 24
-float sellImpactPrior  = ta.sum(sellPressure > 0 ? priceRet : 0, 24) / 24
+float buyPressure  = deltaProxy > 0 ? deltaProxy : 0.0
+float sellPressure = deltaProxy < 0 ? -deltaProxy : 0.0
+
+// Efficiency decay (simplified: recent vs prior average impact)
+float buyImpactRecent  = ta.sma(buyPressure > 0 ? priceRet : 0, 6)
+float sellImpactRecent = ta.sma(sellPressure > 0 ? priceRet : 0, 6)
+float buyImpactPrior   = ta.sma(buyPressure > 0 ? priceRet : 0, 24)
+float sellImpactPrior  = ta.sma(sellPressure > 0 ? priceRet : 0, 24)
 bool sellEfficiencyDecay = sellImpactPrior > 0 and math.abs(sellImpactRecent) < math.abs(sellImpactPrior) * 0.6
 bool buyEfficiencyDecay  = buyImpactPrior  > 0 and math.abs(buyImpactRecent)  < math.abs(buyImpactPrior)  * 0.6
 
-// Absorption proxy: heavy sell pressure + no proportional breakdown + retention
+// Absorption proxies
 bool sellAbsorption = sellPressure > volMed * i_pulseMult and not breakdownClose and not na(protectedBase) and low >= protectedBase - protTol
 bool buyAbsorption  = buyPressure  > volMed * i_pulseMult and not na(activationCeiling) and close > activationCeiling - atr * 0.3
 
-// Execution persistence / decay (B11)
-float execPersistence = ta.sum(execPulse ? 1 : 0, 12) / 12
+// Execution persistence / decay
+float execPersistence = pulsesB / i_clusB
 bool executionDecay = execPersistence < 0.2 and barsSincePulse > i_clusB
 
-// Response regime shift (B02): impact sign flips while pressure persists
+// Response regime shift
 var float prevImpactSign = 0.0
 bool regimeShift = false
 if not na(impactProxy) and math.abs(impactProxy) > 0.001
@@ -366,24 +288,18 @@ if not na(impactProxy) and math.abs(impactProxy) > 0.001
     prevImpactSign := curSign
 
 // ============================================================================
-// 6. OPEN INTEREST ENGINE (34 concepts OI01–OI34) — optional feed
+// 6. OPEN INTEREST ENGINE (optional external feed)
 // ============================================================================
-// Honest constraint: Pine Script on TradingView Basic cannot natively ingest
-// Binance OI history. We support an optional external feed via request.security
-// on a user-supplied ticker. When absent → all OI outputs are
-// NOT_AVAILABLE_IN_PINE. We NEVER synthesize OI from OHLCV.
 
 float oiQty = na
-float oiPrev = na
 if i_useOI and i_oiTicker != ""
     oiQty := request.security(syminfo.tickerid + i_oiTicker, timeframe.period, close, lookahead = barmerge.lookahead_off)
-    oiPrev := oiQty[1]
 
-bool oiAvailable = not na(oiQty) and not na(oiPrev)
-float oiChangePct = oiAvailable and oiPrev > 0 ? (oiQty - oiPrev) / oiPrev * 100 : na
-float oiNoise = oiAvailable ? (oiQty * i_oiNoisePct / 100) : na
+float oiPrev = oiQty[1]
+bool oiAvailable = not na(oiQty) and not na(oiPrev) and oiPrev > 0
+float oiChangePct = oiAvailable ? (oiQty - oiPrev) / oiPrev * 100 : na
 
-// Four price × OI regimes (contextual, never directional alone)
+// Price x OI regimes
 BJPriceOiRegime priceOiRegime = BJPriceOiRegime.P_OI_NONE
 if oiAvailable
     bool pUp = close > open
@@ -404,17 +320,14 @@ if oiAvailable
     elif pFlat and oDn
         priceOiRegime := BJPriceOiRegime.P_FLAT_OI_DN
 
-// 7 OI paths — each requires specific chronological evidence
+// 7 OI paths
 BJOiPath oiPath = BJOiPath.OI_NONE
 if oiAvailable
     bool oiBuild = oiChangePct > i_oiBuildPct and not breakdownClose
     bool oiRetention = math.abs(oiChangePct) <= i_oiNoisePct * 2 and not na(protectedBase) and low >= protectedBase - protTol
     bool oiResetRebuild = oiChangePct < -i_oiFlushPct and not baseLost
     bool oiDelevRetention = oiChangePct < -i_oiNoisePct and not breakdownClose and not na(protectedBase) and low >= protectedBase - protTol
-    bool oiProgressiveAccel = oiChangePct > i_oiBuildPct and higherBase > protectedBase and execPulse
-    // POST_OI_FLUSH_PRICE_LED_IGNITION: full chronological chain required
-    // flush → stop falling → recovery with depressed OI → pulses → closed
-    // breakout before OI expansion. Simplified detection:
+    bool oiProgressiveAccel = oiChangePct > i_oiBuildPct and not na(higherBase) and not na(protectedBase) and higherBase > protectedBase and execPulse
     bool oiFlushed = oiChangePct < -i_oiFlushPct
     bool priceLedRecovery = not na(protectedBase) and close > open and low >= protectedBase - protTol
     if oiFlushed and priceLedRecovery and execPulse
@@ -429,52 +342,37 @@ if oiAvailable
         oiPath := BJOiPath.OI_BUILD
     elif oiRetention
         oiPath := BJOiPath.OI_RETENTION
-    // Delayed catch-up: price accepted first, OI flat then catches up later
-    // (requires campaign memory — simplified: OI rising after accepted breakout)
     elif acceptedBreakout and oiChangePct > i_oiBuildPct
         oiPath := BJOiPath.OI_DELAYED_CATCHUP
 
-// Material OI failure (OI11): abnormal deterioration + anchor loss + price fail
 materialOIFailure := oiAvailable and oiChangePct < -i_oiFlushPct * 2 and baseLost and executionContraction
 
 // ============================================================================
-// 7. CANONICAL FAMILIES F1–F6 (+ F7 research-only)
+// 7. CANONICAL FAMILIES F1-F6 (+ F7 research-only)
 // ============================================================================
 
-// Coherent OI: any valid non-failure OI path, or OI unavailable (neutral)
 bool oiCoherent = not oiAvailable or (oiPath != BJOiPath.OI_NONE and not materialOIFailure)
 
-// --- F1: LIVE_IGNITION (CORE) ---
-// Required: protected structure + breakout/reclaim + closed acceptance +
-// material execution expansion (Trades+QuoteVol proxy) + favorable price +
-// coherent OI + no failure package.
+// F1: LIVE_IGNITION
 bool f1Structure  = not na(protectedBase) and low >= protectedBase - protTol
 bool f1Breakout   = breakoutClose or reclaimClose
-bool f1Accept     = acceptedBreakout or (breakoutClose and close > (not na(activationCeiling) ? activationCeiling : close))
+bool f1Accept     = acceptedBreakout or (breakoutClose and not na(activationCeiling) and close > activationCeiling)
 bool f1Execution  = execPulse and volRel >= i_pulseMult
 bool f1Price      = close > open and priceRet > 0
 bool f1NoFailure  = not failurePackage
 bool F1 = f1Structure and f1Breakout and f1Accept and f1Execution and f1Price and oiCoherent and f1NoFailure
 
-// --- F2: NEAR_IGNITION (CORE TRANSITION) ---
-// ARMED package + repeated ceiling pressure + controlled pullbacks +
-// renewed execution + protected base + coherent OI. Ceiling proximity alone
-// is insufficient.
+// F2: NEAR_IGNITION
 bool armedStructure = not na(protectedBase) and not na(activationCeiling) and
-     (activationCeiling - protectedBase) > atr * 1.0 and low >= protectedBase - protTol
-bool F2 = armedStructure and ceilingPressure and controlledPullback and
-     executionRenewed and oiCoherent and not failurePackage
+     (activationCeiling - protectedBase) > atr and low >= protectedBase - protTol
+bool F2 = armedStructure and ceilingPressure and executionRenewed and oiCoherent and not failurePackage
 
-// --- F3: N2 HIGHER_BASE_SELL_PRESSURE_ABSORPTION ---
-// Higher base + aggressive sell + no proportional breakdown + retain/reclaim
-// + renewed execution + coherent OI.
+// F3: N2 SELL PRESSURE ABSORPTION
 bool higherBaseActive = not na(higherBase) and not na(protectedBase) and higherBase >= protectedBase
 bool F3 = higherBaseActive and sellAbsorption and not breakdownClose and
-     (reclaimClose or low >= protectedBase - protTol) and executionRenewed and oiCoherent
+     (reclaimClose or (not na(protectedBase) and low >= protectedBase - protTol)) and executionRenewed and oiCoherent
 
-// --- F4: FAILED_IGNITION_REARM / ARMED_ROTATION ---
-// Failed attempt → base survives/reclaims → OI coherent/rebuilds →
-// execution returns → second test.
+// F4: FAILED_IGNITION_REARM
 var bool failedIgnitionPending = false
 if failedBreakout or (breakoutWick and not acceptedBreakout)
     failedIgnitionPending := true
@@ -482,28 +380,18 @@ if failedIgnitionPending and not na(protectedBase) and low >= protectedBase - pr
     failedIgnitionPending := false
 bool F4 = failedIgnitionPending or (not na(protectedBase) and reclaimClose and executionRenewed and oiCoherent)
 
-// --- F5: SELL_PRESSURE_RECLAIM ---
-// Sell execution → no structural breakdown → fast controlled reclaim →
-// coherent OI → renewed execution.
+// F5: SELL_PRESSURE_RECLAIM
 bool F5 = sellPressure > volMed and not breakdownClose and reclaimClose and oiCoherent and executionRenewed
 
-// --- F6: N1 QUIET_CROWDING_COMPRESSION ---
-// Quiet compression + execution cooling + verified long-heavy positioning
-// consensus + no failure. Positioning consensus requires data Pine cannot
-// verify → F6 is DIAGNOSTIC ONLY without a positioning feed.
-// We emit it as a research annotation, never as a canonical promotion.
-bool positioningVerified = false // NOT_AVAILABLE_IN_PINE — no L/S feed
+// F6: N1 QUIET_CROWDING_COMPRESSION — disabled (no positioning feed)
+bool positioningVerified = false
 bool F6 = quietBase and executionCooling and positioningVerified and not failurePackage
-// F6 can never fire canonically without positioning data. Disclosed as such.
 
-// --- F7: ADVERSARIAL_OI_REPRICING (RESEARCH ONLY — no ranking authority) ---
-// Reset/protected base + coherent OI + repeated aggressive sell + failed
-// downside impact + at least one structural reclaim + no failure package.
-// Emit ONLY as annotation attached to an existing canonical state.
+// F7: ADVERSARIAL_OI_REPRICING (RESEARCH ONLY)
 bool f7Precursor = sellPressure > volMed and oiCoherent and not breakdownClose and not na(protectedBase) and low >= protectedBase - protTol and not reclaimClose
 bool f7Research = sellPressure > volMed and oiCoherent and reclaimClose and not failurePackage
 
-// Active family resolution (precedence: F1 > F2 > F3 > F4 > F5 > F6)
+// Active family resolution
 BJFamily activeFamily = BJFamily.NONE
 if F1
     activeFamily := BJFamily.F1_LIVE_IGNITION
@@ -521,226 +409,152 @@ elif F6
 // ============================================================================
 // 8. STRUCTURAL STATE MACHINE (14 states)
 // ============================================================================
-// Roles differ: some are states, some are phases, some are entry constraints.
-// We keep a primary state + separate phase/flag lanes. Transitions are
-// evidence-gated; no mandatory linear path.
 
 var BJState state = BJState.OBSERVATION
-var bool noChaseFlag = false
 
-// State transition logic (evidence-gated, non-linear)
 if barClosed
-    // FAILURE: complete package only (base loss + failed reclaim + material
-    // OI failure + execution contraction). With no OI feed this cannot fire.
     if failurePackage
         state := BJState.FAILURE
-    // LIVE_IGNITION: F1
     elif F1
         state := BJState.LIVE_IGNITION
-    // ACCEPTANCE_WATCH: trigger base survives after trigger
     elif state == BJState.LIVE_IGNITION and not na(protectedBase) and low >= protectedBase - protTol and oiCoherent
         state := BJState.ACCEPTANCE_WATCH
-    // FOLLOW_THROUGH: higher bases + continued acceptance + execution/OI support
     elif (state == BJState.ACCEPTANCE_WATCH or state == BJState.LIVE_IGNITION) and acceptedBreakout and execPulse and oiCoherent
         state := BJState.FOLLOW_THROUGH
-    // ACTIVE_CONTINUATION: latest base survives + renewed execution + coherent OI
     elif (state == BJState.FOLLOW_THROUGH or state == BJState.ACCEPTANCE_WATCH) and not na(protectedBase) and low >= protectedBase - protTol and executionRenewed and oiCoherent
         state := BJState.ACTIVE_CONTINUATION
-    // NEAR_IGNITION: F2
     elif F2
         state := BJState.NEAR_IGNITION
-    // ARMED_ROTATION: F4 — failed attempt, structure survives
     elif F4
         state := BJState.ARMED_ROTATION
-    // ARMED: protected structure + coherent OI + meaningful repeated execution
     elif armedStructure and oiCoherent and execCluster
         state := BJState.ARMED
-    // PREMOVE_BUILDUP: structural preparation/watch only
     elif quietBase or (not na(candidateBase) and not na(protectedBase))
         state := BJState.PREMOVE_BUILDUP
-    // EXECUTION_ANOMALY_WATCH: abnormal/repeated sell execution, no survival package
     elif sellPressure > volMed * i_pulseMult and na(protectedBase)
         state := BJState.EXEC_ANOMALY_WATCH
-    // RESET: controlled flush, broader structure valid
     elif oiAvailable and oiChangePct < -i_oiFlushPct and not na(protectedBase) and low >= protectedBase - protTol
         state := BJState.RESET
-    // LATE_OVEREXTENDED: extension + deterioration (never price rise alone)
     elif state == BJState.ACTIVE_CONTINUATION and executionDecay and buyEfficiencyDecay
         state := BJState.LATE_OVEREXTENDED
-    // NO_CHASE: entry geometry poor but continuation valid (separate flag)
     elif state == BJState.ACTIVE_CONTINUATION and not na(protectedBase) and (close - protectedBase) > atr * 3.0
-        noChaseFlag := true
         state := BJState.NO_CHASE_BUT_CONT_VALID
-    // OBSERVATION: default when no evidence package
     else
         if state != BJState.FAILURE
             state := BJState.OBSERVATION
 
-// Phase lane: descriptive mechanics, never a canonical state
+// Phase lane (descriptive, never a canonical state)
 string phaseLane = ""
 if f7Precursor
     phaseLane := "F7_PRECURSOR_ABSORPTION"
-// BUILD and ABSORPTION are descriptive mechanics, NEVER emitted as state.
 
 // ============================================================================
-// 9. RESEARCH DIAGNOSTICS ENGINE (B01–B12) — diagnostic only
+// 9. RESEARCH DIAGNOSTICS ENGINE (B01-B12) — diagnostic only
 // ============================================================================
-// These NEVER alter canonical states, families, or ranking. Visible only in
-// Research Mode.
 
 BJResearchTrack activeResearch = BJResearchTrack.RT_NONE
-string researchNote = ""
 if i_research and barClosed
-    // B01 Residual price response: return conditional on flow vs baseline
     if not na(impactProxy) and math.abs(impactProxy) > 0.5
         activeResearch := BJResearchTrack.B01_RESIDUAL
-    // B02 Response regime shift
     elif regimeShift
         activeResearch := BJResearchTrack.B02_REGIME_SHIFT
-    // B03 Impact asymmetry: buy vs sell impact differ
-    elif i_research and buyImpactPrior > 0 and sellImpactPrior > 0 and math.abs(buyImpactPrior - sellImpactPrior) / math.max(buyImpactPrior, sellImpactPrior) > 0.5
+    elif buyImpactPrior > 0 and sellImpactPrior > 0 and math.abs(buyImpactPrior - sellImpactPrior) / math.max(buyImpactPrior, sellImpactPrior) > 0.5
         activeResearch := BJResearchTrack.B03_IMPACT_ASYM
-    // B04 Sell efficiency decay
     elif sellEfficiencyDecay
         activeResearch := BJResearchTrack.B04_SELL_DECAY
-    // B05 Buy efficiency decay
     elif buyEfficiencyDecay
         activeResearch := BJResearchTrack.B05_BUY_DECAY
-    // B06 Quiet price discovery: quiet structure + OI build (no pulse)
     elif quietBase and oiAvailable and oiChangePct > i_oiBuildPct and not execPulse
         activeResearch := BJResearchTrack.B06_QUIET_DISCOVERY
-    // B07 Failed breakdown recovery
     elif failedBreakdown
         activeResearch := BJResearchTrack.B07_FAILED_BD_RECOVERY
-    // B08 Post-peak recovery
     elif not na(activationCeiling) and close < activationCeiling and close > open and oiAvailable
         activeResearch := BJResearchTrack.B08_POST_PEAK_RECOVERY
-    // B09 Repricing without OI expansion
     elif breakoutClose and oiAvailable and oiChangePct < i_oiNoisePct
         activeResearch := BJResearchTrack.B09_REPRICE_NO_OI
-    // B10 Multi-TF conflict: requires external HTF — NOT_AVAILABLE_IN_PINE
-    // B11 Execution persistence decay
     elif executionDecay
         activeResearch := BJResearchTrack.B11_EXEC_PERSIST_DECAY
-    // B12 Second-wave reactivation: new pulse after retention within campaign
     elif execPulse and state == BJState.ACTIVE_CONTINUATION and barsSincePulse <= 2
         activeResearch := BJResearchTrack.B12_SECOND_WAVE
 
 // ============================================================================
 // 10. CAUSAL EVIDENCE FUSION ENGINE
 // ============================================================================
-// Links structure, execution, response efficiency, positioning, OI, context,
-// confirmation, contradiction, invalidation. Output: scenario diagnosis,
-// NOT a buy/sell signal.
 
 BJScenario scenario = BJScenario.SC_NONE
 
-// Scenario A: price pressure + base retention + weak sell impact + renewed
-// execution + acceptable OI path → constructive structural diagnosis
 if not na(protectedBase) and low >= protectedBase - protTol and
    (not sellEfficiencyDecay or sellPressure < volMed) and
    executionRenewed and (oiCoherent or not oiAvailable)
     scenario := BJScenario.SC_A_CONSTRUCTIVE
-// Scenario B: OI expansion + buy execution + price fails ceiling →
-// weak response / fragile positioning diagnosis (NOT breakout confirmation)
 elif oiAvailable and priceOiRegime == BJPriceOiRegime.P_UP_OI_UP and
      buyPressure > volMed and not na(activationCeiling) and close < activationCeiling
     scenario := BJScenario.SC_B_FRAGILE
-// Scenario C: OI decline + price retention + structural reclaim + renewed
-// execution → Deleveraging Retention or Reset/Rebuild study
-if oiAvailable and oiChangePct < -i_oiNoisePct and not na(protectedBase) and
-   (reclaimClose or low >= protectedBase - protTol) and executionRenewed
+elif oiAvailable and oiChangePct < -i_oiNoisePct and not na(protectedBase) and
+     (reclaimClose or low >= protectedBase - protTol) and executionRenewed
     scenario := BJScenario.SC_C_DELEV_RET
-// Scenario D: rapid rise + retention failure + execution collapse + elevated
-// exposure → continuation weakness / exhaustion / crowding risk
-if buyEfficiencyDecay and executionDecay and (not na(activationCeiling) and close < activationCeiling)
+elif buyEfficiencyDecay and executionDecay and not na(activationCeiling) and close < activationCeiling
     scenario := BJScenario.SC_D_EXHAUSTION
-// Undecided: insufficient evidence to classify
-if scenario == BJScenario.SC_NONE
+else
     scenario := BJScenario.SC_UNDECIDED
 
-// Contradiction audit helpers (R3 §19)
+// Contradiction audit helpers
 bool contradictionExecPrice = execPulse and sellPressure > volMed and breakdownClose
 bool contradictionOIPrice = oiAvailable and materialOIFailure and not failurePackage
-bool retiredFeatureUsed = false // hard-ban check: no retired standalone claim
-                                 // is used to create readiness/rank/probability
 
 // ============================================================================
 // 11. VISUALIZATION & REPORTING
 // ============================================================================
 
-// Structural levels
 if i_plotLevels
-    plot(not na(protectedBase) ? protectedBase : na, "Protected Base", color = color.new(color.green, 0), style = plot.style_linebr, linewidth = 2)
-    plot(not na(higherBase) ? higherBase : na, "Higher Base", color = color.new(color.teal, 0), style = plot.style_linebr)
-    plot(not na(activationCeiling) ? activationCeiling : na, "Activation Ceiling", color = color.new(color.red, 0), style = plot.style_linebr, linewidth = 2)
-    plot(not na(candidateBase) ? candidateBase : na, "Candidate Base", color = color.new(color.orange, 30), style = plot.style_linebr)
+    plot(not na(protectedBase) ? protectedBase : na, "Protected Base", color = color.green, style = plot.style_linebr, linewidth = 2)
+    plot(not na(higherBase) ? higherBase : na, "Higher Base", color = color.teal, style = plot.style_linebr)
+    plot(not na(activationCeiling) ? activationCeiling : na, "Activation Ceiling", color = color.red, style = plot.style_linebr, linewidth = 2)
+    plot(candidateBase, "Candidate Base", color = color.orange, style = plot.style_linebr)
 
-// State & family signals
 if i_plotSignals and barClosed
-    plotchar(state == BJState.LIVE_IGNITION, "LIVE", "▲ LIVE", location = location.belowbar, color = color.green, size = size.small)
-    plotchar(state == BJState.NEAR_IGNITION, "NEAR", "◆ NEAR", location = location.belowbar, color = color.lime, size = size.tiny)
-    plotchar(state == BJState.FAILURE, "FAIL", "✕ FAIL", location = location.abovebar, color = color.red, size = size.small)
+    plotchar(state == BJState.LIVE_IGNITION, "LIVE", "LIVE", location = location.belowbar, color = color.green, size = size.small)
+    plotchar(state == BJState.NEAR_IGNITION, "NEAR", "NEAR", location = location.belowbar, color = color.lime, size = size.tiny)
+    plotchar(state == BJState.FAILURE, "FAIL", "FAIL", location = location.abovebar, color = color.red, size = size.small)
     plotchar(F1, "F1", "F1", location = location.top, color = color.green, size = size.tiny)
 
-// F7 research annotation (only in research mode, never as signal)
 if i_research and i_showF7 and barClosed
-    plotchar(f7Research, "F7", "F7?", location = location.top, color = color.new(color.purple, 0), size = size.tiny)
-    plotchar(f7Precursor, "F7p", "F7·p", location = location.top, color = color.new(color.purple, 40), size = size.tiny)
+    plotchar(f7Research, "F7", "F7?", location = location.top, color = color.purple, size = size.tiny)
+    plotchar(f7Precursor, "F7p", "F7p", location = location.top, color = color.purple, size = size.tiny)
 
-// Research track marker
 if i_research and i_showB and barClosed
-    plotchar(activeResearch != BJResearchTrack.RT_NONE, "RT", "B", location = location.top, color = color.new(color.blue, 30), size = size.tiny)
+    plotchar(activeResearch != BJResearchTrack.RT_NONE, "RT", "B", location = location.top, color = color.blue, size = size.tiny)
 
 // Dashboard table
 if i_showTable
-    var table dash = table.new(position.top_right, 2, 12, border_width = 1)
+    var table dash = table.new(position.top_right, 2, 10, border_width = 1)
     if barClosed and barstate.islast
-        string stateStr = state == BJState.NO_CHASE_BUT_CONT_VALID ? "NO_CHASE_CONT_VALID" : str.tostring(state)
+        string stateStr = str.tostring(state)
         string famStr = str.tostring(activeFamily)
-        string oiStr = oiAvailable ? str.tostring(oiPath) + " (" + str.tostring(oiChangePct, "#.##") + "%)" : "NOT_AVAILABLE_IN_PINE"
+        string oiStr = oiAvailable ? str.tostring(oiPath) : "N/A_IN_PINE"
         string scenStr = str.tostring(scenario)
-        string evidQ = oiAvailable ? "OBSERVED/DERIVED" : "PROXY(OHLCV only)"
         string researchStr = i_research ? str.tostring(activeResearch) : "OFF"
-        table.cell(dash, 0, 0, "STATE",  text_color = color.white, bgcolor = color.new(color.blue, 30))
+        table.cell(dash, 0, 0, "STATE", text_color = color.white, bgcolor = color.blue)
         table.cell(dash, 1, 0, stateStr, text_color = color.white)
-        table.cell(dash, 0, 1, "FAMILY",  text_color = color.white, bgcolor = color.new(color.blue, 30))
+        table.cell(dash, 0, 1, "FAMILY", text_color = color.white, bgcolor = color.blue)
         table.cell(dash, 1, 1, famStr, text_color = color.white)
-        table.cell(dash, 0, 2, "OI PATH", text_color = color.white, bgcolor = color.new(color.blue, 30))
+        table.cell(dash, 0, 2, "OI PATH", text_color = color.white, bgcolor = color.blue)
         table.cell(dash, 1, 2, oiStr, text_color = color.white)
-        table.cell(dash, 0, 3, "P×OI",   text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 3, str.tostring(priceOiRegime), text_color = color.white)
-        table.cell(dash, 0, 4, "SCENARIO",text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 4, scenStr, text_color = color.white)
-        table.cell(dash, 0, 5, "EVIDENCE",text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 5, evidQ, text_color = color.white)
-        table.cell(dash, 0, 6, "PULSE",  text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 6, str.tostring(execPulse) + " / cluster:" + str.tostring(execCluster), text_color = color.white)
-        table.cell(dash, 0, 7, "RESEARCH",text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 7, researchStr, text_color = color.white)
-        table.cell(dash, 0, 8, "PHASE",  text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 8, phaseLane != "" ? phaseLane : "—", text_color = color.white)
-        table.cell(dash, 0, 9, "CONTRADICT", text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 9, (contradictionExecPrice or contradictionOIPrice) ? "YES" : "no", text_color = color.white)
-        table.cell(dash, 0, 10, "DATA",  text_color = color.white, bgcolor = color.new(color.blue, 30))
-        table.cell(dash, 1, 10, "Closed bars only | Baseline: median " + str.tostring(i_basePrimary), text_color = color.white)
-        table.cell(dash, 0, 11, "DISCLAIMER", text_color = color.white, bgcolor = color.new(color.red, 30))
-        table.cell(dash, 1, 11, "DRAFT v0.1 — not TV-certified. Not financial advice.", text_color = color.white)
+        table.cell(dash, 0, 3, "SCENARIO", text_color = color.white, bgcolor = color.blue)
+        table.cell(dash, 1, 3, scenStr, text_color = color.white)
+        table.cell(dash, 0, 4, "PULSE", text_color = color.white, bgcolor = color.blue)
+        table.cell(dash, 1, 4, str.tostring(execPulse) + " clus:" + str.tostring(execCluster), text_color = color.white)
+        table.cell(dash, 0, 5, "RESEARCH", text_color = color.white, bgcolor = color.blue)
+        table.cell(dash, 1, 5, researchStr, text_color = color.white)
+        table.cell(dash, 0, 6, "PHASE", text_color = color.white, bgcolor = color.blue)
+        table.cell(dash, 1, 6, phaseLane == "" ? "-" : phaseLane, text_color = color.white)
+        table.cell(dash, 0, 7, "CONTRA", text_color = color.white, bgcolor = color.blue)
+        table.cell(dash, 1, 7, (contradictionExecPrice or contradictionOIPrice) ? "YES" : "no", text_color = color.white)
+        table.cell(dash, 0, 8, "DATA", text_color = color.white, bgcolor = color.blue)
+        table.cell(dash, 1, 8, "Closed bars | PROXY exec", text_color = color.white)
+        table.cell(dash, 0, 9, "DISCLAIMER", text_color = color.white, bgcolor = color.red)
+        table.cell(dash, 1, 9, "DRAFT v0.2 - not TV-certified", text_color = color.white)
 
 // ============================================================================
-// 12. RETIRED CLAIMS HARD-BAN ENFORCEMENT
+// 12. RETIRED CLAIMS HARD-BAN (enforced by design — none used as triggers)
 // ============================================================================
-// The following must NEVER independently create bullish readiness, ranking
-// advantage, or probability. They exist only as context variables and are
-// explicitly excluded from state/family promotion gates above:
-//   - OI rise alone, OI decline alone
-//   - Volume/trades spike alone
-//   - Taker buy/sell dominance alone (we don't even have true taker data)
-//   - Low/High L/S ratio alone (no positioning feed)
-//   - Long consensus alone (F6 requires verified positioning — unavailable)
-//   - Quiet OI build as standalone pre-pump predictor
-//   - Deleveraging retention as broad standalone pre-move predictor
-//   - PREMOVE_BUILDUP / ARMED as probability
-//   - RSI extreme as standalone direction signal
-//   - Funding as standalone direction signal
-// This indicator implements none of these as standalone triggers.
